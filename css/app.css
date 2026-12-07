@@ -3162,3 +3162,9 @@ html:not(.mit-bild) #deck-grund:not(.ohne-bild) { display: none; }
 .tm-zeile { display: grid; gap: 4px; }
 .tm-zeile .fields { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
 .tm-ergebnis { font-size: 13px; font-weight: 600; color: var(--ink); opacity: .82; font-variant-numeric: tabular-nums; padding-left: 2px; }
+
+/* 314: Einblendungen über dem Video (eigene Ebene, zoomt nicht mit) und Hinweis „automatisch erkannt“ */
+.sv-hud { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.sv-farblegende.rechts { left: auto; right: 8px; }
+.sv-auto { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.sv-auto svg { width: 14px; height: 14px; }

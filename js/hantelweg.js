@@ -93,6 +93,128 @@ export function verfolger({ suchFaktor = 0.6, minGuete = 0.45 } = {}) {
   };
 }
 
+// #################################################################
+// 314: Scheibe automatisch finden – Kreissuche (Hough über die Gradientenrichtung) auf dem ersten Bild, dazu Bewegung
+// über einige Bilder des Satzes: die Scheibe an der Hantel bewegt sich, Scheiben im Regal und Kreise im Hintergrund nicht.
+// Unter mehreren Kreisen um dieselbe Mitte (Nabe, Ring, Rand) zählt der äußere Rand (Durchmesser = Maßstab).
+// #################################################################
+
+/** Sobel-Gradienten: { gx, gy, m } (Betrag), Rand 0. */
+export function sobel(g, b, h) {
+  const gx = new Float32Array(b * h), gy = new Float32Array(b * h), m = new Float32Array(b * h);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < b - 1; x++) {
+    const i = y * b + x;
+    const a = g[i - b - 1], c = g[i - b + 1], d = g[i - 1], f = g[i + 1], k = g[i + b - 1], l = g[i + b + 1];
+    const sx = c + 2 * f + l - a - 2 * d - k, sy = k + 2 * g[i + b] + l - a - 2 * g[i - b] - c;
+    gx[i] = sx; gy[i] = sy; m[i] = Math.hypot(sx, sy);
+  }
+  return { gx, gy, m };
+}
+
+/** Halbe Größe (Mittel aus 2 × 2). */
+export function halbiere(g, b, h) {
+  const B = Math.floor(b / 2), H = Math.floor(h / 2), o = new Float32Array(B * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < B; x++) {
+    const i = 2 * y * b + 2 * x;
+    o[y * B + x] = (g[i] + g[i + 1] + g[i + b] + g[i + b + 1]) / 4;
+  }
+  return { g: o, b: B, h: H };
+}
+
+/** Kreise im Bild: [{ x, y, r, wert }] (wert ≈ Anteil des Umfangs mit passender Kante), nach wert absteigend. */
+export function kreisKandidaten(g, b, h, { rMin = 6, rMax = Math.min(b, h) * 0.45, anzahl = 14 } = {}) {
+  const { gx, gy, m } = sobel(g, b, h);
+  let s = 0, q = 0, n = 0;
+  for (let i = 0; i < m.length; i++) { s += m[i]; q += m[i] * m[i]; n++; }
+  const mittel = s / n, sd = Math.sqrt(Math.max(0, q / n - mittel * mittel)), schwelle = Math.max(24, mittel + 1.2 * sd);
+  const radien = [];
+  for (let r = rMin; r <= rMax; r *= 1.07) radien.push(r);
+  const bh = b * h, acc = new Float32Array(radien.length * bh);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < b - 1; x++) {
+    const i = y * b + x;
+    if (m[i] < schwelle) continue;
+    const ux = gx[i] / m[i], uy = gy[i] / m[i];
+    for (let k = 0; k < radien.length; k++) {
+      const r = radien[k];
+      for (const v of [1, -1]) {                       // helle Scheibe auf dunklem Grund oder umgekehrt
+        const cx = Math.round(x + v * ux * r), cy = Math.round(y + v * uy * r);
+        if (cx >= 0 && cy >= 0 && cx < b && cy < h) acc[k * bh + cy * b + cx] += 1;
+      }
+    }
+  }
+  // Stimmen je Radius über 5 × 5 Pixel sammeln (Rundung, Radius zwischen zwei Stufen), dann Spitzen suchen
+  const tmp = new Float32Array(bh), kand = [];
+  for (let k = 0; k < radien.length; k++) {
+    const o = k * bh, r = radien[k], umfang = 2 * Math.PI * r;
+    for (let y = 0; y < h; y++) { let z = 0; for (let x = -2; x < b; x++) { if (x + 2 < b) z += acc[o + y * b + x + 2]; if (x - 3 >= 0) z -= acc[o + y * b + x - 3]; if (x >= 0) tmp[y * b + x] = z; } }
+    for (let x = 0; x < b; x++) { let z = 0; for (let y = -2; y < h; y++) { if (y + 2 < h) z += tmp[(y + 2) * b + x]; if (y - 3 >= 0) z -= tmp[(y - 3) * b + x]; if (y >= 0) acc[o + y * b + x] = z / umfang; } }
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < b - 1; x++) {
+      const i = o + y * b + x, w = acc[i];
+      if (w < 0.3 || x - r < -r * 0.15 || y - r < -r * 0.15 || x + r > b + r * 0.15 || y + r > h + r * 0.15) continue;
+      if (w >= acc[i - 1] && w > acc[i + 1] && w >= acc[i - b] && w > acc[i + b]) kand.push({ x, y, r, wert: w });
+    }
+  }
+  kand.sort((p, q2) => q2.wert * Math.sqrt(q2.r) - p.wert * Math.sqrt(p.r));        // kleine Kreise aus Kantenknicken nicht vorziehen
+  const aus = [];
+  for (const c of kand) {
+    // gleicher Kreis (Mitte nah, Radius ähnlich) zählt einmal; Kreise um dieselbe Mitte mit anderem Radius bleiben
+    if (aus.some((a) => Math.hypot(a.x - c.x, a.y - c.y) < Math.max(a.r, c.r) * 0.35 && c.r / a.r > 0.8 && c.r / a.r < 1.25)) continue;
+    aus.push(c);
+    if (aus.length >= anzahl * 3) break;
+  }
+  return aus.slice(0, anzahl * 3);
+}
+
+/** Mittlere Kantenstärke entlang eines Kreises (radialer Anteil des Gradienten), 72 Punkte. */
+function kreisKante(gr, b, h, cx, cy, r) {
+  let s = 0, n = 0;
+  for (let k = 0; k < 72; k++) {
+    const w = (k / 72) * 2 * Math.PI, c = Math.cos(w), sn = Math.sin(w);
+    const x = Math.round(cx + c * r), y = Math.round(cy + sn * r);
+    if (x < 1 || y < 1 || x >= b - 1 || y >= h - 1) continue;
+    const i = y * b + x;
+    s += Math.abs(gr.gx[i] * c + gr.gy[i] * sn); n++;
+  }
+  return n >= 36 ? s / n : 0;
+}
+
+/**
+ * Scheibe finden. erstes: Graubild (b × h) am Satzbeginn, proben: weitere Graubilder aus dem Satz (gleiche Größe).
+ * Rückgabe { x, y, r, guete (0–1), bewegt } in Pixeln von erstes oder null (nichts Kreisförmiges gefunden).
+ */
+export function findeScheibe(erstes, proben, b, h) {
+  const k = halbiere(erstes, b, h), kp = proben.map((p) => halbiere(p, b, h).g);
+  const kand = kreisKandidaten(k.g, k.b, k.h);
+  if (!kand.length) return null;
+  // Bewegung je Pixel: mittlere Abweichung der Proben vom ersten Bild
+  const bew = new Float32Array(k.g.length);
+  for (const p of kp) for (let i = 0; i < bew.length; i++) bew[i] += Math.abs(p[i] - k.g[i]) / kp.length;
+  const bewegung = (c) => {
+    let s = 0, n = 0;
+    const r = c.r * 0.85;
+    for (let y = Math.max(0, Math.round(c.y - r)); y <= Math.min(k.h - 1, Math.round(c.y + r)); y += 2)
+      for (let x = Math.max(0, Math.round(c.x - r)); x <= Math.min(k.b - 1, Math.round(c.x + r)); x += 2)
+        if ((x - c.x) ** 2 + (y - c.y) ** 2 <= r * r) { s += bew[y * k.b + x]; n++; }
+    return n ? s / n : 0;
+  };
+  for (const c of kand) c.bew = kp.length ? bewegung(c) : 0;
+  const maxBew = Math.max(...kand.map((c) => c.bew)), maxR = Math.max(...kand.map((c) => c.r));
+  const mitBew = maxBew >= 3;                        // unter 3 Graustufen: nichts bewegt sich (Standbild) → nur Form und Größe
+  for (const c of kand) c.punkte = Math.min(1.2, c.wert) * Math.sqrt(c.r / maxR) * (mitBew ? 0.15 + c.bew / maxBew : 1);
+  const best = kand.reduce((a, c) => (c.punkte > a.punkte ? c : a));
+  // äußerer Rand: größter Kreis um dieselbe Mitte, der fast so deutlich ist und sich ebenso bewegt
+  const rand = kand.filter((c) => Math.hypot(c.x - best.x, c.y - best.y) < best.r * 0.3 && c.r >= best.r && c.wert >= Math.min(1, best.wert) * 0.5 && (!mitBew || c.bew >= best.bew * 0.5))
+    .reduce((a, c) => (c.r > a.r ? c : a), best);
+  // fein auf voller Größe: Mitte ±2 px, Radius ±10 % mit der stärksten Kante
+  const gr = sobel(erstes, b, h);
+  let fx = rand.x * 2 + 0.5, fy = rand.y * 2 + 0.5, fr = rand.r * 2, beste = -1;
+  for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) for (let f = 0.9; f <= 1.101; f += 0.02) {
+    const cx = rand.x * 2 + 0.5 + dx, cy = rand.y * 2 + 0.5 + dy, r = rand.r * 2 * f, w = kreisKante(gr, b, h, cx, cy, r);
+    if (w > beste) { beste = w; fx = cx; fy = cy; fr = r; }
+  }
+  return { x: fx, y: fy, r: fr, guete: Math.round(Math.min(1, rand.wert) * 100) / 100, bewegt: mitBew };
+}
+
 /** Gleitender Mittelwert (Fenster ungerade) über Werte ohne Lücken. */
 export function glaette(werte, fenster = 3) {
   const r = (fenster - 1) / 2;
