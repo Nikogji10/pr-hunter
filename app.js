@@ -33,7 +33,7 @@ import * as mitteilung from './ui/mitteilung.js';
 import { KG_PRO_LB } from './js/rechnen.js';
 import { erstelleStand, plusTage, tageZwischen, HAUPT, montagVon } from './js/daten.js';
 import { sollIst, neueMaxe, tageMitOptionen } from './js/block.js';
-import { projiziere } from './js/programm.js';
+import { projiziere, tmFaktoren, trainingsmaxe } from './js/programm.js';
 import { ausTraining, zuTraining, abgleichen, neueId, setzeUmbenannt } from './js/sync.js';
 import { speicherFuer, dauerhaft } from './js/lokal.js';
 import { supabase, codeSenden, codePruefen, sitzung, abmelden, emailAendern } from './js/supabase.js';
@@ -305,7 +305,7 @@ function Heute({ ausdauer = [], ausdauerPlan = null, ausdauerSpeichern = null, a
     zuForm=${zuStatistik ? () => { try { sessionStorage.setItem('prh-reiter-statistik', 'belastung'); } catch { /* egal */ } zuStatistik(); } : null}/>
   ${!training ? html`<${ErholungKurz} trainings=${trainings} oeffnen=${zuStatistik} ausdauer=${einst.ausdauer ? erholungsEintraege(sichtbar(ausdauer, einst.ausdauer), Date.now()) : []}/>` : null}`;
   const gewicht = html`<${GewichtKarte} einst=${einst} setEinst=${setEinst} kompakt=${true}/><${KiKachel} trainings=${trainings} einst=${einst} block=${block} prog=${prog} ausdauer=${ausdauer}/>${einst.ausdauer && ausdauerSpeichern ? html`<${AusdauerKarte} liste=${ausdauer} wahl=${einst.ausdauer} speichern=${ausdauerSpeichern} loeschen=${ausdauerLoeschen} plan=${ausdauerPlan} eintragenGeplant=${geplantEintragen}/>` : null}`;
-  const maxe = einst.trainingsart !== 'einfach' && einst.sbdHeute !== false && (!block || (prog?.kategorie ?? 'powerlifting') === 'powerlifting') ? html`<${MaxListe} werte=${block?.werte} zuUebung=${zuUebung}/>` : null;
+  const maxe = einst.trainingsart !== 'einfach' && einst.sbdHeute !== false && (!block || (prog?.kategorie ?? 'powerlifting') === 'powerlifting') ? html`<${MaxListe} werte=${block ? trainingsmaxe(block.werte, tmFaktoren(prog, block.tm), incStandard()) : undefined} zuUebung=${zuUebung}/>` : null;
   const letztes = Object.keys(trainingsTage).filter((d) => d < HEUTE).sort().at(-1);
   const ohnePlan = html`<button class="btn btn-soft btn-block" onClick=${training ? fortsetzen : freiStarten}>${training?.bearbeiten ? 'Bearbeitung fortsetzen'
     : training && !training.planDatum ? 'Freies Training fortsetzen' : training ? 'Training fortsetzen' : 'Ohne Plan trainieren'}</button>`;
@@ -1543,7 +1543,7 @@ function App() {
     // Gleicher Block (gleiche Datei, nicht neu gestartet): ID, Version und verschobene Tage bleiben
     const gleich = block && block.datei === b.datei && !b.neu;
     const neu = { id: gleich ? block.id : neueId(), datei: b.datei, programmId: p.id, version: b.version ?? (gleich ? block.version : p.version),
-      start: b.start, werte: b.werte, alternativ: !!b.alternativ,
+      start: b.start, werte: b.werte, alternativ: !!b.alternativ, ...(b.tm ? { tm: b.tm } : {}),   // tm: 313 TM-Faktoren
       verschoben: b.verschoben ?? (gleich && b.start === block.start ? block.verschoben ?? {} : {}),
       uebersprungen: b.uebersprungen ?? (gleich && b.start === block.start ? block.uebersprungen ?? [] : []), offen: true };
     await sp.current.setzeMeta('block', neu); setBlock(neu); abgleich();

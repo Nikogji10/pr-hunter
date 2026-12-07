@@ -1,7 +1,7 @@
 // PR Hunter · Programm-Import als CSV. Die KI-Anleitung (KI_ANLEITUNG) wird in der App kopiert, die KI liefert
 // die CSV, leseProgrammCsv macht daraus eine Vorlage im Programmformat (siehe CLAUDE.md „Programmformat“).
 // Unbekannte Übungen, Tage oder Lastangaben stoppen den Import mit Zeilennummer.
-import { leseSaetze, leseWdh, leseRpe, leseFormel, formelNamen } from './programm.js';
+import { leseSaetze, leseWdh, leseRpe, leseFormel, formelNamen, TM_STANDARD } from './programm.js';
 import { plusTage } from './ausdauerplan.js';
 
 export const SPALTEN = ['woche', 'tag', 'uebung', 'rolle', 'saetze', 'wdh', 'last', 'rpe', 'cut', 'notiz'];
@@ -11,12 +11,13 @@ export const KI_ANLEITUNG = `Wandle das Trainingsprogramm unten in eine CSV-Tabe
 Regeln:
 - Trennzeichen Semikolon. Erste Zeile genau: woche;tag;uebung;rolle;saetze;wdh;last;rpe;cut;notiz
 - Davor optional eine Zeile: # name: <Programmname>
+- Davor optional eine Zeile mit dem Trainingsmax je Lift in Prozent vom echten 1RM: # tm: S=95;D=95;B=100 (ohne die Zeile gilt S=95, D=95, B=100, G=100). Rechnet das Programm vom echten 1RM, schreibe # tm: S=100;D=100;B=100;G=100
 - Eine Zeile je Satzgruppe mit gleicher Vorgabe. Andere Last oder Wdh-Zahl = eigene Zeile.
 - woche: 1, 2, 3 … · tag: Mo, Di, Mi, Do, Fr, Sa oder So
 - uebung: gängiger deutscher oder englischer Übungsname. Wettkampfübungen genau so: Wettkampf-Kniebeuge, Wettkampf-Bankdrücken, Wettkampf-Kreuzheben. Frei wählbare Zusatzübung: Platz: <Bezeichnung> (z. B. Platz: Zusatz Beine)
 - rolle: top (schwerster Satz des Tages), backoff, test oder leer
 - saetze: Zahl oder Bereich (3 oder 5-10) · wdh: Zahl, Bereich (8-12), AMRAP oder AMRAP10
-- last: Prozent vom 1RM mit Kürzel S = Kniebeuge, B = Bankdrücken, D = Kreuzheben, G = Bank-Zielmax, z. B. 82,5%S oder 80%B+2,5. Feste Last als 100kg. Bereich als 112,5-120kg oder 75-80%B. Leer, wenn nach RPE gearbeitet wird.
+- last: Prozent vom Trainingsmax mit Kürzel S = Kniebeuge, B = Bankdrücken, D = Kreuzheben, G = Bank-Zielmax, z. B. 82,5%S oder 80%B+2,5. Feste Last als 100kg. Bereich als 112,5-120kg oder 75-80%B. Leer, wenn nach RPE gearbeitet wird.
 - rpe: Ziel-RPE (8, 7-8, 7,5) oder RIR (2 RIR), sonst leer
 - cut: ja, wenn die Gruppe im Cut-Modus einen Satz verlieren darf (Back-offs, Zubehör), sonst nein
 - notiz: kurzer Hinweis ohne Semikolon
@@ -159,12 +160,24 @@ export function leseProgrammCsv(text, katalog, zuordnung = {}) {
   let name = 'Importiertes Programm';
   let kopf = null, trenner = ';';
   const index = katalogIndex(katalog);
-  const wochen = new Map(), variablen = new Set();
+  const wochen = new Map(), variablen = new Set(), tmFaktoren = { ...TM_STANDARD };
   let gelesen = 0;
   zeilen.forEach((roh, i) => {
     const nr = i + 1, zeile = roh.trim();
     if (!zeile || zeile.startsWith('```')) return;
-    if (zeile.startsWith('#')) { const m = zeile.match(/^#\s*name\s*:\s*(.+)$/i); if (m) name = m[1].trim(); return; }
+    if (zeile.startsWith('#')) {
+      const m = zeile.match(/^#\s*name\s*:\s*(.+)$/i); if (m) name = m[1].trim();
+      const t = zeile.match(/^#\s*tm\s*:\s*(.+)$/i);                // 313: „# tm: S=95;D=95;B=100“ (Prozent oder Anteil)
+      if (t) {
+        for (const teil of t[1].replace(/\s*=\s*/g, '=').split(/[;\s]+/).filter(Boolean)) {
+          const x = teil.match(/^([SDBG])=(\d+(?:[.,]\d+)?)%?$/i);
+          const n = x ? Number(x[2].replace(',', '.')) : NaN, f = n > 2 ? n / 100 : n;
+          if (!x || !(f >= 0.5 && f <= 1.1)) { fehler.push(`Zeile ${nr}: TM-Angabe „${teil}“ nicht lesbar (z. B. # tm: S=95;D=95;B=100, je 50–110 %)`); continue; }
+          tmFaktoren[x[1].toUpperCase()] = Math.round(f * 1000) / 1000;
+        }
+      }
+      return;
+    }
     if (!kopf) {
       trenner = [';', '\t', ','].sort((a, b) => zeile.split(b).length - zeile.split(a).length)[0];
       kopf = zerlegeZeile(zeile, trenner).map(normal).map((s) => s.replace(/ /g, '')).map((s) => KOPF_ALIAS[s] ?? s);
@@ -222,6 +235,7 @@ export function leseProgrammCsv(text, katalog, zuordnung = {}) {
   const programm = {
     id: normal(name).replace(/ /g, '-') || 'import', name, source: 'Import (CSV)',
     inputs: reihenfolge.filter((v) => variablen.has(v)),
+    tm: tmFaktoren,                                          // 313: %S/%D/%B vom Trainingsmax, %G vom Bank-Ziel × Faktor
     weeks: [...wochen.entries()].sort((a, b) => a[0] - b[0]).map(([w, tage]) => ({
       week: w, title: `Woche ${w}`,
       days: [...tage.values()].sort((a, b) => a.offset - b.offset).map((d) => ({

@@ -1,6 +1,6 @@
 // PR Hunter · Programme – aktiver Block (Soll-Ist, neue Maxe aus dem Test), Vorlagen und eigene Programme, Detail mit
 // Wochenplan, Block starten, Import (KI/CSV oder JSON), Block-Generator, Editor, Kopieren und Teilen.
-import { html, useState, useEffect, fmt, I, Sheet, datumKurz, katalogListe, kopiere, gw, einheit, ZahlFeld, nameVon, UebungsBild, useSitzung, sitzungLeeren, deEn, useUnterReiter, UNTER_VORSCHAU, zurueckAbbrechen, ansichtEintragen } from './basis.js';
+import { html, useState, useEffect, fmt, I, Sheet, datumKurz, katalogListe, kopiere, gw, einheit, ZahlFeld, incStandard, nameVon, UebungsBild, useSitzung, sitzungLeeren, deEn, useUnterReiter, UNTER_VORSCHAU, zurueckAbbrechen, ansichtEintragen } from './basis.js';
 import { UebungSuche } from './suche.js';
 import { AusdauerPlanKarte, WochenKarte, beschreibung, WT_NAME } from './ausdauerplan.js';
 import { Planer } from './planer.js';
@@ -17,6 +17,8 @@ const ZUORDNUNG = 'prh-import-zuordnung';
 export const ladeZuordnung = () => { try { return JSON.parse(localStorage.getItem(ZUORDNUNG) ?? '{}') ?? {}; } catch { return {}; } };
 export const merkeZuordnung = (z) => { try { localStorage.setItem(ZUORDNUNG, JSON.stringify(z)); } catch { /* nur diese Sitzung */ } };
 import { pruefePana } from '../js/generator.js';
+import { tmFaktoren, trainingsmaxe } from '../js/programm.js';
+const MAX_EN = { S: 'Squat', B: 'Bench', D: 'Deadlift', G: 'Bench goal' };
 import { HEUTE, DEMO, DIENSTE, plusTage } from './stand.js';
 import { INFO, BEISPIEL_MAXE, MAX_NAME, startMaxe, kurzTitel, blockTage, wochenListe, TagPlan } from './plan.js';
 import { GeneratorAnsicht } from './generator.js';
@@ -337,18 +339,21 @@ function Detail({ datei, prog, vorgabe, ausTest, startVorschlag, block, einst, s
     return Object.fromEntries(prog.inputs.map((k) => [k, vorgabe?.[k] ?? (aktiv ? block.werte[k] : null) ?? s[k] ?? null]));
   });
   const [alternativ, setAlternativ] = useState(aktiv ? block.alternativ : false);
+  // 313: TM-Faktor je Lift (nur Programme mit `tm`, z. B. CSV-Import); eigene Werte des Blocks gehen vor
+  const [faktoren, setFaktoren] = useState(() => tmFaktoren(prog, block?.datei === datei ? block.tm : null));
+  const tmWerte = faktoren ? trainingsmaxe(werte, faktoren, incStandard()) : null;
   const [sheet, setSheet] = useState(null);                 // 'ersetzen' | 'umbenennen' | 'archivieren'
   const [name, setName] = useState(INFO[datei].kurz);
   const cut = einst.cut;
   const neuStarten = !aktiv || !!vorgabe;
   const alt = prog.weeks.find((w) => w.alternative_to);
-  const vollstaendig = prog.inputs.every((k) => werte[k] > 0) && start;
+  const vollstaendig = prog.inputs.every((k) => werte[k] > 0 && (!faktoren || faktoren[k] > 0)) && start;
   let tage = [], planFehler = null;
-  try { tage = vollstaendig ? blockTage(prog, { start, werte, cut, alternativ }) : []; } catch (e) { planFehler = e.message; }
+  try { tage = vollstaendig ? blockTage(prog, { start, werte, cut, alternativ, tm: faktoren }) : []; } catch (e) { planFehler = e.message; }
   const titel = Object.fromEntries(prog.weeks.map((w) => [w.week, kurzTitel(w.title)]));
   const regel = prog.rules?.projection;
   const pana = pruefePana(prog);
-  const los = () => starten({ datei, start, werte, alternativ, neu: neuStarten });
+  const los = () => starten({ datei, start, werte, alternativ, neu: neuStarten, ...(faktoren ? { tm: faktoren } : {}) });
   const json = () => JSON.stringify({ ...prog, name: INFO[datei].kurz }, null, 2);
   const teilen = async () => {
     try {
@@ -371,8 +376,18 @@ function Detail({ datei, prog, vorgabe, ausTest, startVorschlag, block, einst, s
     <section class="card pad stack">
       <div class="eyebrow">Einrichten</div>
       <label class="field" for="p-start"><span class="label">Startdatum</span><input id="p-start" type="date" value=${start} onInput=${(e) => setStart(e.currentTarget.value)}/></label>
-      <div class=${prog.inputs.length === 3 ? 'fields drei' : 'fields'}>${prog.inputs.map((k) => html`<${ZahlFeld} key=${k} id=${`p-${k}`} label=${`${MAX_NAME[k] ?? k} (${einheit()})`} kg=${true}
-        wert=${werte[k]} setze=${(v) => setWerte((w) => ({ ...w, [k]: v }))}/>`)}</div>
+      ${faktoren ? html`<div class="tm-setup">${prog.inputs.map((k) => html`<div key=${k} class="tm-zeile">
+          <div class="fields"><${ZahlFeld} id=${`p-${k}`} label=${deEn(`${MAX_NAME[k] ?? k} PR (${einheit()})`, `${MAX_EN[k] ?? k} PR (${einheit()})`)} kg=${true}
+            wert=${werte[k]} setze=${(v) => setWerte((w) => ({ ...w, [k]: v }))}/>
+          <${ZahlFeld} id=${`p-tm-${k}`} label=${deEn('TM-Faktor (%)', 'TM factor (%)')} wert=${faktoren[k] != null ? Math.round(faktoren[k] * 1000) / 10 : null}
+            setze=${(v) => setFaktoren((f) => ({ ...f, [k]: v > 0 ? Math.round(v * 10) / 1000 : null }))}/></div>
+          <span class="tm-ergebnis">${werte[k] > 0 && faktoren[k] > 0
+            ? deEn(`${MAX_NAME[k] ?? k} ${gw(werte[k])} → TM ${gw(tmWerte[k])} ${einheit()}`, `${MAX_EN[k] ?? k} ${gw(werte[k])} → TM ${gw(tmWerte[k])} ${einheit()}`)
+            : deEn('PR und Faktor eintragen', 'Enter PR and factor')}</span></div>`)}
+        <span class="muted" style="font-size:12.5px">${deEn('%S, %D und %B im Plan rechnen vom Trainingsmax, %G vom Bank-Ziel × Faktor. TM = PR × Faktor, auf 2,5 kg gerundet.',
+          '%S, %D and %B in the plan are % of the training max, %G of the bench goal × factor. TM = PR × factor, rounded to 2.5 kg.')}</span></div>`
+      : html`<div class=${prog.inputs.length === 3 ? 'fields drei' : 'fields'}>${prog.inputs.map((k) => html`<${ZahlFeld} key=${k} id=${`p-${k}`} label=${`${MAX_NAME[k] ?? k} (${einheit()})`} kg=${true}
+        wert=${werte[k]} setze=${(v) => setWerte((w) => ({ ...w, [k]: v }))}/>`)}</div>`}
       <label class="schalter" for="p-cut"><span><b>Cut-Modus</b> <span class="muted" style="font-size:12px">(gilt für alle Programme)</span><br/>
         <span class="muted" style="font-size:13px">Ein Satz weniger bei Back-offs, Varianten und Zubehör. Top-Sätze, Tests und Wettkampf-Hauptsätze bleiben.</span></span>
         <input type="checkbox" id="p-cut" checked=${cut} onChange=${(e) => setEinst({ ...einst, cut: e.currentTarget.checked })}/></label>
@@ -411,7 +426,7 @@ function Detail({ datei, prog, vorgabe, ausTest, startVorschlag, block, einst, s
         <button class="btn btn-soft btn-sm" onClick=${teilen}>Teilen</button>
         <button class="btn btn-soft btn-sm" onClick=${() => {   // 217: schön gesetztes PDF über den Druckdialog
           let tage;
-          try { tage = blockTage(prog, { start, werte, cut, alternativ }); }
+          try { tage = blockTage(prog, { start, werte, cut, alternativ, tm: faktoren }); }
           catch { toast({ titel: 'Erst Maxe eintragen', text: 'Für das PDF rechnet die App die Gewichte aus deinen Maxen.' }); return; }
           planDrucken({ titel: INFO[datei].kurz, untertitel: `${prog.weeks.length} ${deEn('Wochen', 'weeks')} · Start ${datumKurz(start)}${aktiv ? deEn(' · aktiver Block', ' · active block') : ''}`, tage, quelle: prog.source ?? '' });
         }}>Als PDF</button>

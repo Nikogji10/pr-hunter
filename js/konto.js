@@ -192,12 +192,12 @@ export function blockAusRun(r, info) {
   const datei = Object.entries(info).find(([, p]) => p.id === r.program_id)?.[0];
   if (!datei) return null;
   return { id: r.id, datei, programmId: r.program_id, version: r.program_version, start: r.start_date,
-    werte: r.inputs_kg, alternativ: !!r.options?.alternativ, verschoben: r.options?.verschoben ?? {}, uebersprungen: r.options?.uebersprungen ?? [], offen: false };
+    werte: r.inputs_kg, alternativ: !!r.options?.alternativ, verschoben: r.options?.verschoben ?? {}, uebersprungen: r.options?.uebersprungen ?? [], ...(r.options?.tm ? { tm: r.options.tm } : {}), offen: false };
 }
 
 export function runAusBlock(b) {
   return { id: b.id, program_id: b.programmId, program_version: b.version, start_date: b.start, inputs_kg: b.werte,
-    options: { alternativ: !!b.alternativ, verschoben: b.verschoben ?? {}, uebersprungen: b.uebersprungen ?? [] }, status: b.ende ?? 'active' };
+    options: { alternativ: !!b.alternativ, verschoben: b.verschoben ?? {}, uebersprungen: b.uebersprungen ?? [], ...(b.tm ? { tm: b.tm } : {}) }, status: b.ende ?? 'active' };
 }
 
 export async function ladeBlock(sb, info) {

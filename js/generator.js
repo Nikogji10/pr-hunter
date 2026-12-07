@@ -201,11 +201,21 @@ export function canditoWochen(vorlage, wochen) {
 }
 
 /**
- * Pana-Prüfung eines beliebigen Programms: Top-Sätze und Back-offs mit fester Wdh-Zahl gegen die Grenzen in % vom
- * Trainingsmax; Sprünge des Top-Satzes je Übung (höchster Top-Satz der Woche) über 5 Prozentpunkte von Woche zu Woche.
+ * Übungen, die gegen Pana geprüft werden, mit Faktor auf die Grenzen: nur Wettkampf-Kniebeuge und -Kreuzheben,
+ * Pausenkniebeuge mit Grenzen × 0,92. Andere Variationen (z. B. Defizit-Kreuzheben) und Bankdrücken (läuft über
+ * Candito) werden nicht geprüft.
+ */
+export const PANA_UEBUNGEN = { competition_squat: 1, competition_deadlift: 1, competition_squat_pause: 0.92 };
+const r1 = (x) => Math.round(x * 10) / 10;
+
+/**
+ * Pana-Prüfung eines beliebigen Programms: Top-Sätze und Back-offs mit fester Wdh-Zahl der Übungen in PANA_UEBUNGEN
+ * gegen die Grenzen in % vom Trainingsmax; Sprünge des Top-Satzes je Übung (höchster Top-Satz der Woche) über
+ * 5 Prozentpunkte von Woche zu Woche (bei der Pausenkniebeuge in Punkten vor dem Faktor).
  * Test- und Deload-Wochen sind ausgenommen. Trainingsmax: params.TM_BULK (Hybrid v3, Lasten über TS/TD),
- * sonst rules.generator.tm, sonst 1. Back-off ist ein Eintrag mit role backoff oder eine Gruppe mit cut = backoff (v3).
- * Der Variantenfaktor VF zählt nicht mit: Pana gilt für die nominellen Prozent der Variante.
+ * sonst rules.generator.tm, sonst 1 – auch bei Programmen mit `tm` (dort steht S/D schon für das Trainingsmax).
+ * Back-off ist ein Eintrag mit role backoff oder eine Gruppe mit cut = backoff (v3). Der Variantenfaktor VF des
+ * Hybrid zählt mit, dafür gelten die Grenzen × Faktor (78 % × 0,92 = 71,8 % gegen 68–78 % × 0,92).
  */
 export function pruefePana(programm) {
   const params = programm.params;
@@ -213,7 +223,7 @@ export function pruefePana(programm) {
   const prozent = (load, v) => {
     try {
       const werte = { S: 0, D: 0, B: 0, G: 0, [v]: 10000 };
-      const env = params ? { ...ableiten(programm, werte, { inc: 1e-9 }), VF: 1 } : werte;
+      const env = params ? ableiten(programm, werte, { inc: 1e-9 }) : werte;
       return (rechneFormel(load, env, 1e-9) / 10000 / tm) * 100;
     } catch { return null; }
   };
@@ -223,22 +233,25 @@ export function pruefePana(programm) {
     if (/\bTD\b/.test(t)) return 'D';
     return ['S', 'D', 'B'].find((v) => new RegExp(`\\b${v}\\b`).test(t));
   };
-  const topJeWoche = {};                       // Übung → { Woche: höchster Top-Satz in % }
+  const topJeWoche = {};                       // Übung → { Woche: höchster Top-Satz in % (vor dem Faktor) }
   for (const w of programm.weeks) {
     if (w.typ === 'test' || w.typ === 'deload' || /deload|test|taper/i.test(w.title ?? '')) continue;
     for (const d of w.days) for (const it of d.items) {
+      const faktor = PANA_UEBUNGEN[it.exercise_key];
+      if (!faktor) continue;
       for (const g of it.groups) {
         const rolle = g.cut === 'backoff' ? 'backoff' : it.role;
         if (rolle !== 'top' && rolle !== 'backoff') continue;
         const v = variable(g.load), wdh = leseWdh(g.reps);
-        if (!v || wdh?.min == null || wdh.min !== wdh.max) continue;
-        const p = prozent(g.load, v), grenze = PANA[rolle][wdh.min];
+        if (!v || v === 'B' || wdh?.min == null || wdh.min !== wdh.max) continue;
+        const p = prozent(g.load, v), basis = PANA[rolle][wdh.min];
         if (p == null) continue;
-        const r = Math.round(p * 10) / 10;
+        const r = r1(p);
+        const grenze = basis && [r1(basis[0] * faktor), r1(basis[1] * faktor)];
         const art = rolle === 'top' ? 'Top-Satz' : 'Back-off';
         if (!grenze) hinweise.push(`W${w.week} ${it.exercise_key}: ${art} mit ${wdh.min} Wdh hat keine Pana-Grenze.`);
         else if (r < grenze[0] - 1e-9 || r > grenze[1] + 1e-9) fehler.push(`W${w.week} ${it.exercise_key}: ${art} ${wdh.min} Wdh @ ${r} % liegt außerhalb ${grenze[0]}–${grenze[1]} %.`);
-        if (rolle === 'top') { const m = (topJeWoche[it.exercise_key ?? v] ??= {}); m[w.week] = Math.max(m[w.week] ?? -Infinity, r); }
+        if (rolle === 'top') { const m = (topJeWoche[it.exercise_key] ??= {}); m[w.week] = Math.max(m[w.week] ?? -Infinity, r1(p / faktor)); }
       }
     }
   }

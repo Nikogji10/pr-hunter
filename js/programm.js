@@ -43,6 +43,25 @@ export function ableiten(programm, werte, { cut = false, inc = 2.5 } = {}) {
     ...(werte.D != null && TM ? { TD: mround(werte.D * TM, inc) } : {}) };
 }
 
+// #################################################################
+// 313: Trainingsmax je Lift (Programme mit `tm`, z. B. CSV-Import): %S/%D/%B rechnen vom TM, %G von Bank-Ziel × Faktor
+// #################################################################
+
+/** Standard-Faktoren: Kniebeuge und Kreuzheben 95 %, Bankdrücken und Bank-Ziel 100 %. */
+export const TM_STANDARD = { S: 0.95, D: 0.95, B: 1, G: 1 };
+
+/** Faktoren eines Programms mit TM (eigene Werte des Blocks gehen vor); null = Formeln rechnen mit dem eingetragenen PR. */
+export function tmFaktoren(programm, eigene = null) {
+  if (!programm?.tm) return null;
+  return { ...TM_STANDARD, ...programm.tm, ...(eigene ?? {}) };
+}
+
+/** TM = PR × Faktor, auf die Steigerung gerundet (nächster Wert): 220 × 0,95 = 209 → 210. Ohne Faktoren bleiben die Werte. */
+export function trainingsmaxe(werte, faktoren, inc = 2.5) {
+  if (!faktoren) return werte;
+  return Object.fromEntries(Object.entries(werte ?? {}).map(([k, v]) => [k, v != null && faktoren[k] != null ? mround(v * faktoren[k], inc) : v]));
+}
+
 /** Formel in einen Baum übersetzen; wirft bei unbekannten Namen oder fehlerhafter Syntax. weitere: zusätzliche Namen. */
 export function leseFormel(text, weitere = []) {
   const erlaubt = weitere.length ? new Set([...VARIABLEN, ...weitere]) : VARIABLEN;
@@ -234,13 +253,14 @@ const rolleVon = (item, g = {}) => (g.cut === 'backoff' ? 'backoff' : item.role 
  * Alle Trainingstage eines Programms mit Datum und berechneten Lasten.
  * werte: Maxe in kg, z. B. { S: 205, D: 210, B: 155, G: 158 }.
  * cut: Cut-Modus kürzt Gruppen (siehe wirdGekuerzt) um settings.cut_mode.reduce_sets (mind. min_sets).
+ * tm: TM-Faktoren des Blocks (nur bei Programmen mit `tm`; werte bleiben die echten PRs).
  */
-export function planeBlock(programm, { start, werte, inc = 2.5, cut = false }) {
+export function planeBlock(programm, { start, werte, inc = 2.5, cut = false, tm = null }) {
   const fehlt = (programm.inputs ?? []).filter((v) => werte[v] == null);
   if (fehlt.length) throw new Error(`Maxe fehlen: ${fehlt.join(', ')}`);
   const cutRegel = { reduce_sets: 1, min_sets: 1, ...programm.settings?.cut_mode };
   const mitMarken = hatCutMarken(programm);
-  const env = ableiten(programm, werte, { cut, inc });
+  const env = ableiten(programm, trainingsmaxe(werte, tmFaktoren(programm, tm), inc), { cut, inc });
   const tage = [];
   for (const woche of programm.weeks) {
     for (const tag of woche.days) {

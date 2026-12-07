@@ -45,8 +45,8 @@ export function kurzTitel(titel = '') {
 }
 
 /** Tage des Blocks; bei einer Alternativwoche (alternative_to) gilt die gewählte Variante. */
-export function blockTage(prog, { start, werte, cut = false, alternativ = false, inc = incStandard() }) {
-  const tage = planeBlock(prog, { start, werte, cut, inc });
+export function blockTage(prog, { start, werte, cut = false, alternativ = false, inc = incStandard(), tm = null }) {
+  const tage = planeBlock(prog, { start, werte, cut, inc, tm });
   const alt = prog.weeks.find((w) => w.alternative_to);
   if (!alt) return tage;
   return tage.filter((t) => alternativ ? t.woche !== alt.alternative_to : t.woche !== alt.week);

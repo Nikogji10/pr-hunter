@@ -3156,3 +3156,9 @@ html:not(.mit-bild) #deck-grund:not(.ohne-bild) { display: none; }
 .pause-gesamt.kopf { align-self: flex-end; margin: 0 2px 3px -2px; }
 .pdock-zeit small.pause-gesamt { font-size: 10.5px; font-weight: 700; letter-spacing: 0; text-transform: none; margin-top: 0; color: var(--muted); }
 .pdock-zeit small.pause-gesamt.geaendert { color: #5BD68F; }
+
+/* 313: Trainingsmax im Programm-Setup – je Lift PR + Faktor, darunter „Kniebeuge 220 → TM 210 kg“ */
+.tm-setup { display: grid; gap: 12px; }
+.tm-zeile { display: grid; gap: 4px; }
+.tm-zeile .fields { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+.tm-ergebnis { font-size: 13px; font-weight: 600; color: var(--ink); opacity: .82; font-variant-numeric: tabular-nums; padding-left: 2px; }

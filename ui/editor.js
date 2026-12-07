@@ -1,7 +1,7 @@
 // PR Hunter · Programm-Editor (Funktionskatalog „Bearbeiten“): Wochen und Tage, Übungen tauschen, hinzufügen,
 // entfernen und umsortieren, Sätze/Wdh/Last/RPE ändern, Tage verschieben, Wochen duplizieren. Speichern überschreibt
 // das Programm (keine Versionen, Nikos Entscheidung 23.10.2026); bei Pana-Warnungen vorher nachfragen.
-import { html, useState, I, Sheet, nameVon, datumKurz, katalogListe, rollenText, sprache, liftVon } from './basis.js';
+import { html, useState, I, Sheet, nameVon, datumKurz, katalogListe, rollenText, sprache, liftVon, deEn } from './basis.js';
 import { leseSaetze, leseWdh, formelNamen } from '../js/programm.js';
 import { lastText, textZuLast, leseRpeFeld, pruefeProgrammJson } from '../js/import.js';
 import { pruefePana } from '../js/generator.js';
@@ -144,7 +144,8 @@ export function Editor({ datei, programm, start = null, zurueck, toast, ungespei
       <ul style="margin:0;padding-left:18px;font-size:13.5px">${pana.fehler.slice(0, 8).map((f) => html`<li key=${f}>${f}</li>`)}</ul></section>` : null}
     <button class="btn btn-chalk btn-block" disabled=${!geaendert || speichert} onClick=${() => (pana.fehler.length ? setSheet({ art: 'speichern' }) : speichern())}>${speichert ? 'Speichert …' : 'Speichern'}</button>
     <span class="muted" style="font-size:12.5px;text-align:center">Last als 84 % (vom Max der Übung), 80%B+2,5 (anderer Max) oder 100kg · Wdh 5, 8-12 oder AMRAP · RPE 8, 7-8 oder 2 RIR${def.rules?.generator
-      ? ` · Prozent vom echten 1RM, das Trainingsmax (${Math.round(def.rules.generator.tm * 100)} %) ist schon eingerechnet` : ''}</span>
+      ? ` · Prozent vom echten 1RM, das Trainingsmax (${Math.round(def.rules.generator.tm * 100)} %) ist schon eingerechnet`
+      : def.tm ? deEn(' · Prozent vom Trainingsmax (TM-Faktor beim Blockstart)', ' · percent of the training max (TM factor at block start)') : ''}</span>
 
     ${sheet?.art === 'tausch' || sheet?.art === 'neu' ? html`<${Sheet} zu=${() => setSheet(null)} label=${sheet.art === 'neu' ? 'Übung hinzufügen' : 'Übung tauschen'}>
       <h2 class="h2">${sheet.art === 'neu' ? 'Übung hinzufügen' : 'Übung tauschen'}</h2>
