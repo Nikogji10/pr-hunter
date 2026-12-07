@@ -4,7 +4,7 @@
 // einem eigenen Cache, der Versionswechsel überdauert.
 // 04.11.: Bilder per CORS holen. Vorher kamen sie als „opaque“ (img ohne crossorigin) – Chrome rechnet jede solche Antwort
 // mit ~7 MB an, ein paar hundert Bilder ergaben 3,9 GB „gespeicherte Daten“. bilder-v1 wird deshalb gelöscht.
-const VERSION = 'defc78d1d7ef';
+const VERSION = '53feb875270c';
 const DATEIEN = [
   "./",
   "app.js",
@@ -41,6 +41,7 @@ const DATEIEN = [
   "js/daten.js",
   "js/erfolge.js",
   "js/formkurve.js",
+  "js/gelenke.js",
   "js/generator.js",
   "js/hantelweg.js",
   "js/import.js",
@@ -52,6 +53,7 @@ const DATEIEN = [
   "js/lokal.js",
   "js/notizchips.js",
   "js/pausenbalken.js",
+  "js/pose.js",
   "js/programm.js",
   "js/progression.js",
   "js/punkte.js",
@@ -137,11 +139,15 @@ const DATEIEN = [
   "ui/zuschnitt.js",
   "ui/zyklus.js",
   "vendor/htm-preact.js",
+  "vendor/mp4-muxer.mjs",
   "vendor/supabase.js"
 ];
 const CACHE = `prh-${VERSION}`;
 const BILDER = 'bilder-v2';
 const BILD_QUELLE = 'https://raw.githubusercontent.com/yuhonas/free-exercise-db/';
+// 314c: Haltungs-Erkennung (MediaPipe, ~21 MB) – nicht im App-Cache, sondern beim ersten Gebrauch in einem eigenen,
+// versionsfesten Cache (die Dateien ändern sich nur mit neuem Ordnernamen).
+const POSE = 'pose-v1';
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(DATEIEN)).then(() => self.skipWaiting()));
@@ -173,6 +179,11 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
+  if (url.pathname.includes('/pose/')) {
+    e.respondWith(caches.open(POSE).then((c) => c.match(e.request.url).then((treffer) => treffer
+      ?? fetch(e.request).then((antwort) => { if (antwort.ok) c.put(e.request.url, antwort.clone()); return antwort; }))));
+    return;
+  }
   // App-Dateien: erst Cache, sonst Netz. Seitenaufrufe (auch mit ?demo) bekommen die gespeicherte index.html.
   const schluessel = e.request.mode === 'navigate' ? new URL('./index.html', self.location).href : e.request;
   e.respondWith(caches.match(schluessel, { ignoreSearch: e.request.mode === 'navigate' }).then((treffer) => treffer ?? fetch(e.request)));

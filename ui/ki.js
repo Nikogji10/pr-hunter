@@ -2,7 +2,7 @@
 // Zeitraum wählen, „Frage + Daten kopieren“, dann ChatGPT, Gemini oder Claude öffnen und einfügen. Nichts wird verschickt.
 import { html, useState, Sheet, Portal, deEn, sprache, nameVon, kopiere, uebung, MUSKEL_DE } from './basis.js';
 import { useMemo } from '../vendor/htm-preact.js';
-import { HEUTE, E1RM_AKTUELL, KOERPERGEWICHT } from './stand.js';
+import { HEUTE, E1RM_AKTUELL, KOERPERGEWICHT, KOERPERVERLAUF } from './stand.js';
 import { HAUPT } from '../js/daten.js';
 import { normiere } from '../js/insights.js';
 import { aktiveBeschwerden, REGIONEN } from '../js/beschwerden.js';
@@ -46,7 +46,7 @@ function KiFenster({ zu, trainings, einst, block, prog, ausdauer = [] }) {
       e1rm: Object.fromEntries(Object.entries(HAUPT).map(([l, k]) => [l, E1RM_AKTUELL[k] ?? null])),
       beschwerden: aktiveBeschwerden(einst.beschwerden, HEUTE).map((b) => ({ region: regName(b.region), bis: b.bis })), gewichtZiel: einst.gewichtZiel };
   };
-  const text = () => kiText({ frage, einheiten, heute: HEUTE, wochen, profil: profil(), name: (k) => nameVon(k, k), sprache: sprache(), art, ausdauer,
+  const text = () => kiText({ frage, einheiten, heute: HEUTE, wochen, profil: profil(), name: (k) => nameVon(k, k), sprache: sprache(), art, ausdauer, gewichte: KOERPERVERLAUF,
     muskeln: (k) => (uebung(k)?.m ?? []).map((m) => (sprache() === 'en' ? m : MUSKEL_DE[m] ?? m)) });
   const anzahl = einheiten.filter((e) => e.datum >= new Date(Date.parse(`${HEUTE}T00:00:00Z`) - wochen * 7 * 864e5).toISOString().slice(0, 10)).length;
   const laenge = useMemo(() => text().length, [einheiten, wochen, frage]);

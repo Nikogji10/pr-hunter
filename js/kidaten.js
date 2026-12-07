@@ -34,6 +34,17 @@ export function e1rmJeWoche(einheiten, von) {
   return Object.keys(w).sort().map((m) => ({ woche: m, ...w[m] }));
 }
 
+/** 315: Körpergewicht je Woche (Montag) von `von` bis `heute` – jede Woche eine Zeile, ohne Messung n = 0. gewichte: [{ datum, kg }]. */
+export function gewichtJeWoche(gewichte, von, heute) {
+  const w = {};
+  for (let m = montag(von); m <= heute; m = plus(m, 7)) w[m] = [];
+  for (const g of gewichte) if (g.kg > 0 && g.datum >= von && g.datum <= heute) w[montag(g.datum)]?.push(g.kg);
+  return Object.keys(w).sort().map((m) => {
+    const l = w[m];
+    return { woche: m, n: l.length, schnitt: l.length ? l.reduce((a, b) => a + b, 0) / l.length : null, min: l.length ? Math.min(...l) : null, max: l.length ? Math.max(...l) : null };
+  });
+}
+
 /** Bodybuilding: je Übung erste und letzte Einheit im Zeitraum (bester Satz nach e1RM), häufigste zuerst. */
 export function fortschrittJeUebung(liste, max = 12) {
   const je = new Map();
@@ -57,7 +68,7 @@ export function saetzeJeMuskel(liste, wochen, muskeln) {
  *           e1rm: { squat, bench, dead }, beschwerden: [{ region, bis }], gewichtZiel }
  * art: 'pl' (Powerlifting) | 'bb' (Bodybuilding/Krafttraining) – andere Rolle, andere Daten. muskeln(key) → Hauptmuskeln.
  */
-export function kiText({ frage, einheiten, heute, wochen = 8, profil = {}, name = (k) => k, sprache = 'de', art = 'pl', muskeln = () => [], ausdauer = [] }) {
+export function kiText({ frage, einheiten, heute, wochen = 8, profil = {}, name = (k) => k, sprache = 'de', art = 'pl', muskeln = () => [], ausdauer = [], gewichte = [] }) {
   const en = sprache === 'en', L = (de, e) => (en ? e : de), pl = art !== 'bb';
   const von = plus(heute, -7 * wochen), liste = einheiten.filter((e) => e.datum >= von && e.datum <= heute);
   const LIFT = { squat: L('Kniebeuge', 'Squat'), bench: L('Bankdrücken', 'Bench press'), dead: L('Kreuzheben', 'Deadlift') };
@@ -100,6 +111,15 @@ export function kiText({ frage, einheiten, heute, wochen = 8, profil = {}, name 
     z.push(`${L('Woche ab', 'Week of')} | ${Object.values(LIFT).join(' | ')}`);
     for (const w of verlauf) z.push(`${w.woche} | ${Object.keys(LIFT).map((l) => zahl(w[l], en)).join(' | ')}`);
   }
+  // 315: Körpergewicht direkt nach der e1RM-Tabelle (auch ohne sie, z. B. Bodybuilding), gleicher Zeitraum
+  const kw = gewichtJeWoche(gewichte, von, heute);
+  if (kw.some((w) => w.n)) {
+    z.push('', `## ${L('Körpergewicht (Wochenmittel)', 'Bodyweight (weekly average)')}`);
+    z.push(`${L('Woche ab', 'Week of')} | ${L('Ø kg', 'Avg kg')} | Min | Max | ${L('Anzahl Messungen', 'Measurements')}`);
+    for (const w of kw) z.push(`${w.woche} | ${zahl(w.schnitt, en)} | ${zahl(w.min, en)} | ${zahl(w.max, en)} | ${w.n}`);
+  }
+  const bwAm = {};
+  for (const g of gewichte) if (g.kg > 0) bwAm[g.datum] = g.kg;   // letzte Messung des Tages
 
   if (au.length) {
     z.push('', `## ${L('Ausdauer', 'Endurance')} (${L('neueste zuerst', 'newest first')})`);
@@ -113,7 +133,7 @@ export function kiText({ frage, einheiten, heute, wochen = 8, profil = {}, name 
   z.push('', `## ${L('Trainings', 'Workouts')} (${L('Sätze × kg × Wdh @RPE, ohne Aufwärmen', 'sets × kg × reps @RPE, no warm-ups')})`);
   for (const t of [...liste].reverse()) {
     const min = t.start && t.ende && t.ende > t.start ? Math.round((t.ende - t.start) / 60000) : null;
-    z.push(`### ${t.datum}${min && min < 600 ? ` · ${min} min` : ''}${t.sessionRpe ? ` · ${L('Session-RPE', 'session RPE')} ${zahl(t.sessionRpe, en)}` : ''}`);
+    z.push(`### ${t.datum}${min && min < 600 ? ` · ${min} min` : ''}${t.sessionRpe ? ` · ${L('Session-RPE', 'session RPE')} ${zahl(t.sessionRpe, en)}` : ''}${bwAm[t.datum] ? ` · ${L('KG', 'BW')} ${zahl(bwAm[t.datum], en)} kg` : ''}`);
     for (const u of t.uebungen) z.push(`- ${name(u.key)}: ${satzFolge(u.saetze, en)}`);
     if (t.notiz) z.push(`${L('Notiz', 'Note')}: ${t.notiz.replace(/\s+/g, ' ').trim()}`);
   }

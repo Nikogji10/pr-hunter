@@ -5,6 +5,8 @@
 import { html, useState, useEffect, useRef, Sheet, Portal, deEn, fmt, fmt2, vz, I } from './basis.js';
 import { trainingsTage, trainingAm, kanon, HEUTE } from './stand.js';
 import { grau, verfolger, wiederholungen, rpeAusTempo, rpeVergleich, plausibel, begrenze, zoomeUm, inVideo, ausVideo, buehnenGroesse, tempoKurve, wdhDetails, findeScheibe } from '../js/hantelweg.js';
+import { gelenkeBei, tiefsteWinkel } from '../js/gelenke.js';
+import { gelenkeAusVideo } from '../js/pose.js';
 import { tempoSaetze, lastTempoProfil, satzVerluste, istTempoRekord, tagesform, MVT, grenzeErreicht, zoneVon, ZONEN, zielTempo } from '../js/tempo.js';
 
 // #################################################################
@@ -143,10 +145,73 @@ function springe(v, t) {
 }
 export const GROESSEN = [['original', 'Original', null, 8e6], ['1080', '1080p', 1080, 5e6], ['720', '720p', 720, 2.5e6], ['480', '480p', 480, 1.2e6]];
 /** Spielt den Ausschnitt einmal ab und nimmt ihn verkleinert neu auf (MediaRecorder). Ton entfällt. */
+// #################################################################
+// Flüssig neu speichern (Rückmeldung 07.12.: „Video mit Bahn“ ruckelte leicht). MediaRecorder stempelt jedes Bild mit der
+// Uhrzeit seiner Ankunft – jede Verzögerung beim Abspielen wird zum Ruckler. Mit WebCodecs bekommt jedes Bild seine
+// Zeit aus dem Original (mediaTime), abgespielt wird mit halber Geschwindigkeit, damit Zeichnen und Kodieren
+// hinterherkommen; staut sich der Kodierer, hält das Video kurz an. MP4-Container: vendor/mp4-muxer.mjs (MIT).
+// Kein WebCodecs/H.264 → null, dann der alte Weg über MediaRecorder.
+// #################################################################
+const AVC = ['avc1.640028', 'avc1.4d0028', 'avc1.42e028', 'avc1.640033'];
+async function genauKodieren(v, { start, ende, c, zeichne, bitrate, fortschritt, abbruch }) {
+  if (!globalThis.VideoEncoder || !globalThis.VideoFrame || !v.requestVideoFrameCallback) return null;
+  const W = c.width, H = c.height;
+  let cfg = null;
+  for (const codec of AVC) {
+    const k = { codec, width: W, height: H, bitrate, framerate: 30 };
+    try { if ((await VideoEncoder.isConfigSupported(k)).supported) { cfg = k; break; } } catch { /* nächster */ }
+  }
+  if (!cfg) return null;
+  const { Muxer, ArrayBufferTarget } = await import('../vendor/mp4-muxer.mjs');
+  const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: 'avc', width: W, height: H }, fastStart: 'in-memory', firstTimestampBehavior: 'offset' });
+  let fehler = null, n = 0, letzte = -1;
+  const enc = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: (e) => { fehler = e; } });
+  enc.configure(cfg);
+  const abgeben = (t) => {
+    zeichne(t);
+    const f = new VideoFrame(c, { timestamp: Math.max(0, Math.round((t - start) * 1e6)) });
+    enc.encode(f, { keyFrame: n % 60 === 0 }); f.close(); n++; letzte = t;
+  };
+  try {
+    await springe(v, start);
+    abgeben(v.currentTime);
+    v.playbackRate = 0.5;
+    await v.play();
+    await new Promise((ok) => {
+      let fertig = false;
+      const schluss = () => { if (fertig) return; fertig = true; v.pause(); clearTimeout(grenze); ok(); };
+      const grenze = setTimeout(schluss, (ende - start) * 3000 + 6000);
+      v.addEventListener('ended', schluss, { once: true });
+      const bild = async (_jetzt, meta) => {
+        if (fertig) return;
+        const t = meta?.mediaTime ?? v.currentTime;
+        if (t > letzte + 0.001 && t <= ende + 0.001) abgeben(t);
+        fortschritt?.(Math.min(1, (t - start) / Math.max(0.1, ende - start)));
+        if (abbruch?.current || fehler || v.ended || t >= ende) { schluss(); return; }
+        if (enc.encodeQueueSize > 4) {
+          v.pause();
+          while (enc.encodeQueueSize > 1 && !fehler && !abbruch?.current) await new Promise((r) => setTimeout(r, 15));
+          if (!fertig) await v.play().catch(() => {});
+        }
+        v.requestVideoFrameCallback(bild);
+      };
+      v.requestVideoFrameCallback(bild);
+    });
+    if (abbruch?.current) return null;
+    await enc.flush();
+    if (fehler) throw fehler;
+    if (n < 2) return null;
+    muxer.finalize();
+    return new Blob([muxer.target.buffer], { type: 'video/mp4' });
+  } finally {
+    if (enc.state !== 'closed') enc.close();
+    v.playbackRate = 1;
+  }
+}
+
 async function neuKodieren(blob, { von, bis, kante, bitrate, fortschritt, abbruch, ausschnitt = null, malen = null }) {
   const typ = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm']
     .find((t) => globalThis.MediaRecorder?.isTypeSupported?.(t));
-  if (!typ || !HTMLCanvasElement.prototype.captureStream) throw new Error(deEn('Dieses Gerät kann Videos nicht neu speichern.', 'This device cannot re-encode videos.'));
   const url = URL.createObjectURL(blob);
   try {
     const v = document.createElement('video');
@@ -160,14 +225,27 @@ async function neuKodieren(blob, { von, bis, kante, bitrate, fortschritt, abbruc
     const c = document.createElement('canvas');
     c.width = Math.max(2, Math.round((q.sw * s) / 2) * 2); c.height = Math.max(2, Math.round((q.sh * s) / 2) * 2);
     const ctx0 = c.getContext('2d');
-    const ctx = { drawImage: (quelle) => { ctx0.drawImage(quelle, q.sx, q.sy, q.sw, q.sh, 0, 0, c.width, c.height); malen?.(ctx0, quelle.currentTime, c.width, c.height); } };
-    const rec = new MediaRecorder(c.captureStream(30), { mimeType: typ, videoBitsPerSecond: bitrate });
+    // Flüssiger Export (Rückmeldung 07.12.): früher nahm captureStream(30) das Bild in festem Takt ab – gegen den Takt der
+    // Videobilder ergab das doppelte und fehlende Bilder (Ruckeln). Jetzt wird nach jedem gezeichneten Videobild genau ein
+    // Bild abgegeben (requestFrame); Bahn und Einblendungen nutzen die Zeit dieses Bildes (mediaTime), nicht currentTime.
+    // erst der genaue Weg (WebCodecs), bei Fehler oder ohne Unterstützung der alte über MediaRecorder
+    try {
+      const genau = await genauKodieren(v, { start, ende, c, bitrate, fortschritt, abbruch,
+        zeichne: (t) => { ctx0.drawImage(v, q.sx, q.sy, q.sw, q.sh, 0, 0, c.width, c.height); malen?.(ctx0, t, c.width, c.height); } });
+      if (abbruch?.current) return null;
+      if (genau) return { blob: genau, versatz: start };
+    } catch (e) { console.warn('WebCodecs-Export fehlgeschlagen, nehme MediaRecorder', e); }
+    if (!typ || !HTMLCanvasElement.prototype.captureStream) throw new Error(deEn('Dieses Gerät kann Videos nicht neu speichern.', 'This device cannot re-encode videos.'));
+    let strom = c.captureStream(0), spur = strom.getVideoTracks()[0];
+    if (typeof spur?.requestFrame !== 'function') { spur?.stop(); strom = c.captureStream(60); spur = null; }
+    const ctx = { drawImage: (quelle, t = quelle.currentTime) => { ctx0.drawImage(quelle, q.sx, q.sy, q.sw, q.sh, 0, 0, c.width, c.height); malen?.(ctx0, t, c.width, c.height); spur?.requestFrame(); } };
+    const rec = new MediaRecorder(strom, { mimeType: typ, videoBitsPerSecond: bitrate });
     const teile = [];
     rec.ondataavailable = (e) => e.data.size && teile.push(e.data);
     const gestoppt = new Promise((ok) => { rec.onstop = ok; });
     await springe(v, start);
-    ctx.drawImage(v, 0, 0, c.width, c.height);
     rec.start(250);
+    ctx.drawImage(v);
     await v.play();
     await new Promise((ok) => {
       // Ende über drei Wege: Bild-Rückruf, „ended“ (kommt kein Bild mehr, ruft rVFC nie wieder) und Zeitgrenze
@@ -175,9 +253,9 @@ async function neuKodieren(blob, { von, bis, kante, bitrate, fortschritt, abbruc
       const schluss = () => { if (fertig) return; fertig = true; v.pause(); clearTimeout(grenze); ok(); };
       const grenze = setTimeout(schluss, ((ende - start) / Math.max(0.1, v.playbackRate || 1)) * 1500 + 4000);
       v.addEventListener('ended', schluss, { once: true });
-      const bild = () => {
+      const bild = (_jetzt, meta) => {
         if (fertig) return;
-        ctx.drawImage(v, 0, 0, c.width, c.height);
+        ctx.drawImage(v, meta?.mediaTime ?? v.currentTime);
         fortschritt?.(Math.min(1, (v.currentTime - start) / Math.max(0.1, ende - start)));
         if (abbruch?.current || v.ended || v.currentTime >= ende) { schluss(); return; }
         if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(bild); else requestAnimationFrame(bild);
@@ -244,13 +322,14 @@ export function AblageWahl({ gewaehlt, abbrechen = null }) {
   </div>`;
 }
 /** 298: Video mit eingezeichneter Bahn, Titel und Tempo je Wdh neu aufnehmen (zum Teilen). */
-async function mitBahnExportieren(rec, { hud, farbModus, von, bis, fortschritt, abbruch }) {
+async function mitBahnExportieren(rec, { hud, gelenke = null, farbModus, von, bis, fortschritt, abbruch }) {
   const a = rec.analyse, kurve = tempoKurve(a.punkte, a.mProPx), r = scheibenRadius(a);
   const malen = (ctx, t, W, H) => {
     // 314: Bahn + dieselben Einblendungen wie in der Ansicht (Titel, Karte, Tempo-Schild), Marke unten rechts
     const lw = Math.max(1, Math.min(W, H) / 360), s = W / a.breite;
     maleBahn(ctx, a, { wdh: a.wdh, bis: t, s, lw, farbModus, mProPx: a.mProPx });
-    maleHud(ctx, { W, H, t, a, kurve, ...hud, ort: (p) => ({ x: p.x * s, y: p.y * s }), rPx: r * s, marke: true });
+    if (gelenke) maleGelenke(ctx, { W, H, g: gelenkeBei(gelenke, t), ort: (q) => ({ x: q[0] * W, y: q[1] * H }) });
+    if (hud) maleHud(ctx, { W, H, t, a, kurve, ...hud, ort: (p) => ({ x: p.x * s, y: p.y * s }), rPx: r * s, marke: true });
   };
   return neuKodieren(rec.blob, { von, bis, kante: 1080, bitrate: 6e6, fortschritt, abbruch, malen });
 }
@@ -446,6 +525,39 @@ export function maleHud(ctx, { W, H, t, a, kurve = [], titel = '', name = '', kg
   ctx.restore();
 }
 
+// 314c: Körperlinie Schulter–Hüfte–Knie–Sprunggelenk–Fuß mit Winkel-Bögen und Grad-Zahlen
+const GELENK_FARBEN = ['#ffd166', '#3ee0b5', '#7cc4ff'];      // Hüfte, Knie, Sprunggelenk
+export function maleGelenke(ctx, { W, H, g, ort }) {
+  if (!g?.p) return;
+  const u = Math.min(W, H) / 360, q = g.p.map(ort);
+  ctx.save();
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(0,0,0,.45)'; ctx.lineWidth = 6 * u;
+  ctx.beginPath(); q.forEach((x, i) => (i ? ctx.lineTo(x.x, x.y) : ctx.moveTo(x.x, x.y))); ctx.stroke();
+  ctx.strokeStyle = 'rgba(255,255,255,.92)'; ctx.lineWidth = 3 * u; ctx.stroke();
+  for (let j = 0; j < 3; j++) {
+    const a = q[j], b = q[j + 1], c = q[j + 2], w = g.w?.[j];
+    if (w == null) continue;
+    const wa = Math.atan2(a.y - b.y, a.x - b.x), wc = Math.atan2(c.y - b.y, c.x - b.x);
+    let d = wc - wa; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+    ctx.fillStyle = `${GELENK_FARBEN[j]}55`; ctx.strokeStyle = GELENK_FARBEN[j]; ctx.lineWidth = 2 * u;
+    ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.arc(b.x, b.y, 16 * u, wa, wa + d, d < 0); ctx.closePath(); ctx.fill(); ctx.stroke();
+    // Zahl außerhalb des Winkels (gegen die Winkelhalbierende)
+    const m = wa + d / 2, fs = Math.round(13 * u), txt = `${w}°`;
+    ctx.font = `800 ${fs}px ${HUD_SCHRIFT}`;
+    const tw = ctx.measureText(txt).width + 12 * u, th = 21 * u;
+    const x = Math.max(2 * u, Math.min(W - tw - 2 * u, b.x - Math.cos(m) * 30 * u - tw / 2)), y = Math.max(2 * u, Math.min(H - th - 2 * u, b.y - Math.sin(m) * 30 * u - th / 2));
+    ctx.fillStyle = 'rgba(16, 16, 20, .78)'; rund(ctx, x, y, tw, th, 7 * u); ctx.fill();
+    ctx.strokeStyle = GELENK_FARBEN[j]; ctx.lineWidth = 1.4 * u; ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic'; ctx.fillText(txt, x + tw / 2, y + th / 2 + fs * 0.36);
+  }
+  for (const [i, x] of q.entries()) {
+    ctx.fillStyle = i >= 1 && i <= 3 ? GELENK_FARBEN[i - 1] : '#fff';
+    ctx.beginPath(); ctx.arc(x.x, x.y, (i >= 1 && i <= 3 ? 4.5 : 3) * u, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.restore();
+}
+
 function zeichne(canvas, { analyse = null, scan = null, bis = Infinity, mitte = null, rand = null, vorschauRand = null, vb = 1, z = 1, b, h, farbModus = 'richtung' }) {
   if (!canvas || !b) return;
   const dpr = Math.min(2, devicePixelRatio || 1), k = Math.min(3, z), W = Math.round(b * dpr * k), H = Math.round(h * dpr * k);
@@ -556,7 +668,8 @@ export function VideoKern({ satz, uebungKey, uebungName, lift, zu = null, speich
   const [exportDatei, setExportDatei] = useState(null);  // 298: fertiges Video mit Bahn (zum Teilen)
   const [auto, setAuto] = useState(false);               // 314: Scheibe wurde automatisch gefunden
   const [nichtGefunden, setNichtGefunden] = useState(false);
-  const [hud, setHud] = useState(() => lokal('prh-video-hud') !== 'aus');   // 314: Einblendungen an/aus (je Gerät)
+  const [hud, setHud] = useState(() => lokal('prh-video-hud') !== 'aus');
+  const [winkelAn, setWinkelAn] = useState(() => lokal('prh-video-winkel') === 'an');   // 314c: Gelenkwinkel (je Gerät)   // 314: Einblendungen an/aus (je Gerät)
   const hudRef = useRef(null), kurveRef = useRef(null);
   const videoRef = useRef(null), canvasRef = useRef(null), lupeRef = useRef(null), buehneRef = useRef(null), rahmenRef = useRef(null);
   const abbruch = useRef(false), scan = useRef(null), zeiger = useRef(new Map()), geste = useRef(null);
@@ -607,7 +720,7 @@ export function VideoKern({ satz, uebungKey, uebungName, lift, zu = null, speich
     };
     male();
     return () => cancelAnimationFrame(id);
-  }, [phase, spielt, mitte, rand, rec, zeit, ansicht, b, h, lupe, schritt, farbModus, hud, unplausibel]);
+  }, [phase, spielt, mitte, rand, rec, zeit, ansicht, b, h, lupe, schritt, farbModus, hud, unplausibel, winkelAn]);
   // 314: Einblendungen auf eigener Ebene über der Bühne (zoomt nicht mit; die Scheibe wird über die Ansicht umgerechnet)
   const maleEinblendung = (v) => {
     const c = hudRef.current;
@@ -617,10 +730,16 @@ export function VideoKern({ satz, uebungKey, uebungName, lift, zu = null, speich
     const ctx = c.getContext('2d');
     ctx.clearRect(0, 0, W, H);
     const an = rec?.analyse;
-    if (phase !== 'ergebnis' || !hud || !an?.wdh?.length || unplausibel || !mass) return;
+    if (phase !== 'ergebnis' || !mass) return;
+    const t = v?.currentTime ?? 0;
+    if (winkelAn && rec?.gelenke) {
+      maleGelenke(ctx, { W, H, g: gelenkeBei(rec.gelenke, t),
+        ort: (q) => { const r = ausVideo(q[0] * mass.w, q[1] * mass.h, ansicht, b, h, mass.w, mass.h); return { x: r.x * dpr, y: r.y * dpr }; } });
+    }
+    if (!hud || !an?.wdh?.length || unplausibel) return;
     if (kurveRef.current?.a !== an) kurveRef.current = { a: an, k: tempoKurve(an.punkte, an.mProPx) };
     const zuVideo = mass.w / an.breite;
-    maleHud(ctx, { W, H, t: v?.currentTime ?? 0, a: an, kurve: kurveRef.current.k, ...hudDaten,
+    maleHud(ctx, { W, H, t, a: an, kurve: kurveRef.current.k, ...hudDaten,
       ort: (p) => { const q = ausVideo(p.x * zuVideo, p.y * zuVideo, ansicht, b, h, mass.w, mass.h); return { x: q.x * dpr, y: q.y * dpr }; },
       rPx: scheibenRadius(an) * zuVideo * (b / mass.w) * ansicht.z * dpr });
   };
@@ -682,7 +801,7 @@ export function VideoKern({ satz, uebungKey, uebungName, lift, zu = null, speich
   // anderen Maßstab als das Layout (b × h), die Markierung saß sonst versetzt
   const lage = (e) => { const r = buehneRef.current.getBoundingClientRect(); return { x: ((e.clientX - r.left) / (r.width || 1)) * b, y: ((e.clientY - r.top) / (r.height || 1)) * h }; };
   const runter = (e) => {
-    if (phase === 'suchen' || phase === 'analyse' || phase === 'arbeit' || phase === 'export') return;
+    if (['suchen', 'analyse', 'arbeit', 'export', 'gelenke'].includes(phase)) return;
     try { buehneRef.current?.setPointerCapture?.(e.pointerId); } catch { /* Zeiger schon weg */ }
     zeiger.current.set(e.pointerId, lage(e));
     if (zeiger.current.size === 2) {
@@ -783,6 +902,28 @@ export function VideoKern({ satz, uebungKey, uebungName, lift, zu = null, speich
     })();
     return () => { aus = true; };
   }, [phase, mass]);
+  // 314c: Körperhaltung erkennen (beim ersten Einschalten), danach nur noch an/aus
+  const gelenkeErkennen = async () => {
+    const v = videoRef.current;
+    if (!v || !rec) return;
+    v.pause(); abbruch.current = false; setFehler(null); setInfo(null); setFortschritt(0); setPhase('gelenke');
+    const [start, ende] = bereich();
+    let reihe = null;
+    try { reihe = await gelenkeAusVideo(v, { start, ende, fortschritt: setFortschritt, abbruch }); } catch (e) {
+      if (!abbruch.current) setFehler(deEn('Die Haltungs-Erkennung ließ sich nicht laden. Beim ersten Mal braucht sie Internet (rund 21 MB).', 'Pose detection could not be loaded. The first time it needs internet (about 21 MB).'));
+      setPhase('ergebnis'); return;
+    }
+    if (abbruch.current) return;
+    if (!reihe) { setFehler(deEn('Keine Person sicher erkannt. Von der Seite filmen, der ganze Körper im Bild.', 'No person found reliably. Film from the side with the whole body in frame.')); setPhase('ergebnis'); return; }
+    const neu = { ...rec, gelenke: reihe };
+    await videoAblegen(neu).catch(() => {});
+    setRec(neu); meldeNeu(neu); setWinkelAn(true); lokal('prh-video-winkel', 'an'); setPhase('ergebnis');
+    await springe(v, start); setZeit(v.currentTime);
+  };
+  const winkelUmschalten = () => {
+    if (!winkelAn && !rec?.gelenke) { gelenkeErkennen(); return; }
+    setWinkelAn(!winkelAn); lokal('prh-video-winkel', winkelAn ? 'aus' : 'an');
+  };
   const manuell = () => {
     const v = videoRef.current;
     if (v) { v.pause(); v.currentTime = bereich()[0]; setZeit(v.currentTime); }      // markiert wird am Satzbeginn
@@ -826,7 +967,7 @@ export function VideoKern({ satz, uebungKey, uebungName, lift, zu = null, speich
       const ort = (p) => (aus ? { x: (p.x - aus.sx * k) * z, y: (p.y - aus.sy * k) * z } : {});
       const analyse = a ? { ...a, ...(aus ? { mProPx: a.mProPx / z } : {}), punkte: a.punkte.filter((p) => p.t >= erg.versatz && p.t <= bis).map((p) => ({ ...p, ...ort(p), t: p.t - erg.versatz })),
         wdh: a.wdh.filter((w) => w.von >= erg.versatz && w.bis <= bis).map((w) => ({ ...w, von: w.von - erg.versatz, bis: w.bis - erg.versatz })) } : undefined;
-      const neu = { ...rec, blob: erg.blob, typ: erg.blob.type, schnitt: undefined, analyse, bearbeitet: new Date().toISOString() };
+      const neu = { ...rec, blob: erg.blob, typ: erg.blob.type, schnitt: undefined, analyse, gelenke: undefined, bearbeitet: new Date().toISOString() };
       await videoAblegen(neu);
       setRec(neu); setMass(null); setAnsicht({ z: 1, tx: 0, ty: 0 }); setFest(false); setMitte(null); setRand(null); setSchritt('mitte');
       setNeuGefilmt(false); setGroesse('original'); setPhase('suchen'); setUnplausibel(null); meldeNeu(neu);
@@ -890,7 +1031,7 @@ export function VideoKern({ satz, uebungKey, uebungName, lift, zu = null, speich
     setFehler(null); setInfo(null); setExportDatei(null); setPhase('export'); setFortschritt(0); abbruch.current = false;
     try {
       const [von, bis] = bereich();
-      const erg = await mitBahnExportieren(rec, { hud: hudDaten, farbModus, von, bis, fortschritt: setFortschritt, abbruch });
+      const erg = await mitBahnExportieren(rec, { hud: hud ? hudDaten : null, gelenke: winkelAn ? rec.gelenke ?? null : null, farbModus, von, bis, fortschritt: setFortschritt, abbruch });
       setPhase('ergebnis');
       if (!erg) return;
       const datei = { ...rec, blob: erg.blob };
@@ -921,11 +1062,12 @@ export function VideoKern({ satz, uebungKey, uebungName, lift, zu = null, speich
   const gr = tempo?.v?.length >= 2 && grenze > 0 ? grenzeErreicht(tempo.v, grenze) : null;
   const details = phase === 'ergebnis' && a?.punkte && !unplausibel && wdh.length ? wdhDetails(a.punkte, wdh, a.mProPx) : null;
   const hudDaten = { titel: satz.kg != null ? `${fmt(satz.kg)}×${satz.wdh ?? wdh.length}` : '', name: uebungName, kgText: satz.kg != null ? `${fmt(satz.kg)} kg` : '' };   // 314
+  const tiefe = details && winkelAn && rec?.gelenke ? tiefsteWinkel(rec.gelenke, wdh) : null;   // 314c
   const titel = `${uebungName}${satz.kg != null ? ` · ${fmt(satz.kg)} × ${satz.wdh}` : ''}${satz.rpe != null ? ` @ ${fmt(satz.rpe)}` : ''}`;
   const [von, bis] = bereich();
-  const mitVideo = url && ['vorbereiten', 'suchen', 'markieren', 'analyse', 'ergebnis', 'arbeit', 'export'].includes(phase);
+  const mitVideo = url && ['vorbereiten', 'suchen', 'markieren', 'analyse', 'ergebnis', 'arbeit', 'export', 'gelenke'].includes(phase);
   // 306: im Ergebnis (Stufe 2) ist die Leiste ausgeblendet – die Bearbeitung ist durch, ein roter dritter Schritt sah offen aus
-  const stufe = ['vorbereiten', 'arbeit'].includes(phase) ? 0 : ['suchen', 'markieren', 'analyse'].includes(phase) ? 1 : phase === 'ergebnis' || phase === 'export' ? 2 : -1;
+  const stufe = ['vorbereiten', 'arbeit'].includes(phase) ? 0 : ['suchen', 'markieren', 'analyse'].includes(phase) ? 1 : ['ergebnis', 'export', 'gelenke'].includes(phase) ? 2 : -1;
   const anpassen = ['kreis', 'rand'].includes(geste.current?.art);     // Kreis verschieben/Größe: ohne Lupe, der Kreis selbst ist zu sehen
   const GRUND = { kurz: deEn('die Bahn ist zu kurz', 'the path is too short'), unsicher: deEn('die Scheibe war kaum zu erkennen', 'the plate was hard to recognise'),
     keineWdh: deEn('keine Wiederholung über 10 cm', 'no rep over 10 cm'), unrealistisch: deEn('die Werte sind für eine Hantel unrealistisch', 'the values are unrealistic for a barbell') };
@@ -974,14 +1116,14 @@ export function VideoKern({ satz, uebungKey, uebungName, lift, zu = null, speich
         ${lupe && phase === 'markieren' && !anpassen ? html`<canvas ref=${lupeRef} class="sv-lupe" style=${`left:${Math.min(b - 70, Math.max(-62, lupe.x - 66))}px;top:${lupe.y > 160 ? lupe.y - 160 : lupe.y + 34}px`}></canvas>` : null}
         ${phase === 'ergebnis' && farbModus === 'tempo' && rec?.analyse ? html`<span class=${`sv-farblegende ${hud && wdh.length && !unplausibel ? 'rechts' : ''}`}><i></i>${deEn('langsam', 'slow')} → ${deEn('schnell', 'fast')}</span>` : null}
         ${ansicht.z > 1.01 ? html`<span class="sv-zoomwert">${fmt(ansicht.z, 1)}×</span>` : null}
-        ${['suchen', 'analyse', 'arbeit', 'export'].includes(phase) ? html`<div class="sv-scan"><span class="sv-scanlinie"></span>
+        ${['suchen', 'analyse', 'arbeit', 'export', 'gelenke'].includes(phase) ? html`<div class="sv-scan"><span class="sv-scanlinie"></span>
           <div class="sv-prozent"><b>${Math.round(fortschritt * 100)}</b><span>%</span></div>
-          <span class="sv-scantext">${phase === 'suchen' ? deEn('Scheibe wird gesucht …', 'Finding the plate …') : phase === 'arbeit' ? deEn('Video wird neu gespeichert …', 'Saving the video …') : phase === 'export' ? deEn('Video mit Bahn wird erstellt …', 'Creating the video with bar path …') : deEn('Hantel wird verfolgt …', 'Tracking the bar …')}</span></div>` : null}
+          <span class="sv-scantext">${phase === 'suchen' ? deEn('Scheibe wird gesucht …', 'Finding the plate …') : phase === 'gelenke' ? (fortschritt < 0.1 ? deEn('Haltungs-Erkennung wird geladen …', 'Loading pose detection …') : deEn('Körperhaltung wird erkannt …', 'Detecting body position …')) : phase === 'arbeit' ? deEn('Video wird neu gespeichert …', 'Saving the video …') : phase === 'export' ? deEn('Video mit Bahn wird erstellt …', 'Creating the video with bar path …') : deEn('Hantel wird verfolgt …', 'Tracking the bar …')}</span></div>` : null}
       </div></div>
       ${phase === 'ergebnis' && rec?.analyse && !unplausibel ? html`<${TempoKurve} analyse=${rec.analyse} zeit=${zeit}
         springen=${(t) => { const v = videoRef.current; if (v) { v.currentTime = Math.max(0, t); setZeit(v.currentTime); } }}/>` : null}
       ${phase === 'suchen' ? html`<button class="btn btn-soft btn-block" onClick=${() => { abbruch.current = true; manuell(); }}>${deEn('Selbst markieren', 'Mark it myself')}</button>`
-      : phase === 'analyse' || phase === 'arbeit' || phase === 'export' ? html`<button class="btn btn-soft btn-block" onClick=${() => { abbruch.current = true; setPhase(phase === 'export' ? 'ergebnis' : phase === 'arbeit' ? 'vorbereiten' : rec?.analyse ? 'ergebnis' : 'markieren'); }}>${deEn('Abbrechen', 'Cancel')}</button>`
+      : ['analyse', 'arbeit', 'export', 'gelenke'].includes(phase) ? html`<button class="btn btn-soft btn-block" onClick=${() => { abbruch.current = true; setPhase(phase === 'export' || phase === 'gelenke' ? 'ergebnis' : phase === 'arbeit' ? 'vorbereiten' : rec?.analyse ? 'ergebnis' : 'markieren'); }}>${deEn('Abbrechen', 'Cancel')}</button>`
       : html`<div class="sv-steuer">
         <button class="iconbtn sv-play" onClick=${abspielen} aria-label=${spielt ? deEn('Pause', 'Pause') : deEn('Abspielen', 'Play')}>${spielt ? html`<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor"/></svg>` : html`<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M8 5l11 7-11 7z" fill="currentColor"/></svg>`}</button>
         <div class="sv-zeitleiste" style=${dauer ? `--von:${(von / dauer) * 100}%;--bis:${(bis / dauer) * 100}%` : ''}>
@@ -997,6 +1139,8 @@ export function VideoKern({ satz, uebungKey, uebungName, lift, zu = null, speich
           onClick=${() => { const n = farbModus === 'tempo' ? 'richtung' : 'tempo'; setFarbModus(n); lokal('prh-bahn-farbe', n); }}>${deEn('Farbe: Tempo', 'Colour: speed')}</button>` : null}
         ${phase === 'ergebnis' && rec?.analyse?.wdh?.length && !unplausibel ? html`<button class=${`chip ${hud ? 'an' : ''}`} aria-pressed=${String(hud)}
           onClick=${() => { setHud(!hud); lokal('prh-video-hud', hud ? 'aus' : 'an'); }}>${deEn('Einblendungen', 'Overlay')}</button>` : null}
+        ${phase === 'ergebnis' && rec?.analyse && (kannSpeichern || rec?.gelenke) ? html`<button class=${`chip ${winkelAn && rec?.gelenke ? 'an' : ''}`} aria-pressed=${String(!!(winkelAn && rec?.gelenke))}
+          onClick=${winkelUmschalten}>${deEn('Gelenkwinkel', 'Joint angles')}</button>` : null}
         <button class=${`chip ${fest ? 'an' : ''}`} aria-pressed=${String(fest)} onClick=${() => setFest(!fest)} aria-label=${fest ? deEn('Ansicht lösen', 'Unlock view') : deEn('Ansicht feststellen', 'Lock view')}>${SCHLOSS(fest)}</button>
         ${ansicht.z > 1.01 ? html`<button class="chip" onClick=${() => setAnsicht({ z: 1, tx: 0, ty: 0 })}>1×</button>` : null}
         ${kannSpeichern && ['markieren', 'ergebnis'].includes(phase) ? html`<button class="chip" onClick=${() => { setInfo(null); setPhase('vorbereiten'); }}>${SCHERE} ${deEn('Video bearbeiten', 'Edit video')}</button>` : null}
@@ -1057,6 +1201,8 @@ export function VideoKern({ satz, uebungKey, uebungName, lift, zu = null, speich
           <span></span>${details.map((d, i) => html`<span key=${`n${i}`} class="n">${i + 1}</span>`)}
           <span class="k">${deEn('Hub', 'ROM')}</span>${details.map((d, i) => html`<span key=${`h${i}`}>${d.hubCm}</span>`)}
           <span class="k">${deEn('Seitlich', 'Sideways')}</span>${details.map((d, i) => html`<span key=${`s${i}`} class=${d.seitCm > 5 ? 'warn' : ''}>${d.seitCm == null ? '–' : fmt(d.seitCm, 1)}</span>`)}
+          ${tiefe ? html`<span class="k">${deEn('Knie tiefst', 'Knee min')}</span>${tiefe.map((d, i) => html`<span key=${`k${i}`}>${d.knie == null ? '–' : `${d.knie}°`}</span>`)}
+          <span class="k">${deEn('Hüfte tiefst', 'Hip min')}</span>${tiefe.map((d, i) => html`<span key=${`f${i}`}>${d.huefte == null ? '–' : `${d.huefte}°`}</span>`)}` : null}
         </div>
         <small>${deEn('in cm · seitlich = wie weit die Hantel beim Hochbringen nach vorn oder hinten wandert (über 5 cm gelb)', 'in cm · sideways = how far the bar drifts forward or back on the way up (over 5 cm in yellow)')}</small></div>` : null}
       ${rekord?.rekord ? html`<div class="sv-rekord"><span class="sv-rekord-blitz" aria-hidden="true">⚡</span>
