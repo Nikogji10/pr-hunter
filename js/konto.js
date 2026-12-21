@@ -2,6 +2,7 @@
 // Alles wird lokal zuerst gespeichert (offen: true) und beim Abgleich hochgeladen; supabase wird übergeben (testbar).
 import { STANDARD_PAUSEN } from './programm.js';
 import { STANDARD_SCHEIBEN } from './rechnen.js';
+import { planGleich } from './kalenderplan.js';
 
 async function pruefe(antwort) {
   if (antwort.error) throw new Error(antwort.error.message ?? String(antwort.error));
@@ -334,6 +335,12 @@ export async function speicherePlanTage(sb, uid, tage, inhalt = null) {
   if (r.error && inhalt && /plan_inhalt/i.test(r.error.message)) r = await sb.from('profiles').update({ plan_tage: tage }).eq('id', uid);
   if (r.error && !/plan_tage/i.test(r.error.message)) throw new Error(r.error.message);
   return !r.error;                                                // false: Update 18 fehlt noch, beim nächsten Abgleich wieder versuchen
+}
+/** Plan (js/kalenderplan.js) mit dem Server vergleichen, nur bei Unterschied schreiben – ein anderes Gerät kann ihn geändert haben. */
+export async function planAbgleichen(sb, uid, plan) {
+  const r = await sb.from('profiles').select('plan_tage, plan_inhalt').eq('id', uid).single();
+  if (!r.error && planGleich(r.data, plan)) return true;
+  return speicherePlanTage(sb, uid, plan.tage, plan.inhalt);
 }
 /** Kalender: je Person und Tag erledigt/geplant (Update 18); null, solange es fehlt. */
 export async function ladeKalender(sb, von, bis) {

@@ -58,6 +58,8 @@ import { KiKachel } from './ui/ki.js';
 import { AusdauerKarte, AusdauerListe } from './ui/ausdauer.js';
 import { alsEintrag, aktuellerPlan, wochentag } from './js/ausdauerplan.js';
 import { hatKraft } from './js/kombiplan.js';
+import { beschreibung } from './ui/ausdauerplan.js';
+import { planFuerServer } from './js/kalenderplan.js';
 import { erholungsEintraege, sichtbar } from './js/ausdauer.js';
 import { anpassungFuer, REGIONEN } from './js/beschwerden.js';
 import { chipsAus } from './js/notizchips.js';
@@ -69,6 +71,22 @@ const VORLAGEN = ['pr_hybrid_candito_pana', 'candito_int_adv_bench', 'candito_6_
 const { STANDARD_EINSTELLUNGEN } = konto;
 // Rechner und Timer liegen seit 172 im Seitenmenü (☰ oder Wischen vom linken Rand)
 const TABS = [['heute', 'Heute'], ['programme', 'Programme'], ['verlauf', 'Verlauf'], ['feed', 'Feed'], ['statistik', 'Statistik']];
+// Plantage aus Block, Programmen und Einstellungen – dieselbe Rechnung für die Anzeige und den Upload im Abgleich (316)
+const blockDefVon = (block, info) => { const p = block ? info[block.datei] : null; return p ? p.versionen[block.version] ?? p.versionen[p.version] ?? Object.values(p.versionen).at(-1) : null; };
+const plantageVon = (block, info, einst) => { const def = blockDefVon(block, info); return def ? tageMitOptionen(blockTage(def, { ...block, cut: einst.cut }), block) : []; };
+const kommendeTage = (tage) => tage.filter((t) => t.datum >= heuteLokal() && !t.uebersprungen).slice(0, 40)
+  .map((t) => ({ datum: t.datum, offset: t.offset, keys: t.uebungen.map((u) => u.key).filter(Boolean), ...(t.label ? { label: t.label } : {}) }));
+// Beintag: Kniebeuge/Kreuzheben oder mindestens zwei Übungen mit Beinen als Hauptmuskel (Bodybuilding, eigene Pläne)
+const BEINE = new Set(['quadriceps', 'hamstrings', 'glutes']);
+const istBeinTag = (t) => t.keys.some((k) => ['squat', 'dead'].includes(liftVon(k))) || t.keys.filter((k) => BEINE.has(uebung(k)?.m?.[0])).length >= 2;
+// 240/246: Kraft- und Beintage aus dem echten Plan (ab heute, so weit geplant), sonst aus dem Raster des Kombi-Plans
+const cardioPlanVon = (einst, kommend) => {
+  const echtBis = kommend.at(-1)?.datum ?? null, echt = (d) => echtBis && d >= heuteLokal() && d <= echtBis;
+  const raster = einst.ausdauerPlan?.woche ?? null;
+  const kraftTag = (d) => (echt(d) ? kommend.some((t) => t.datum === d) : !!raster && hatKraft(raster[wochentag(d)]));
+  const beinTag = (d) => (echt(d) ? kommend.some((t) => t.datum === d && istBeinTag(t)) : !!raster && hatKraft(raster[wochentag(d)]) && einst.ausdauerPlan?.bein?.[wochentag(d)] !== false);
+  return { kraftTag, beinTag, plan: aktuellerPlan(einst.ausdauerPlan, { kraftTag, beinTag }) };
+};
 const PAUSE_HINWEIS_TAGE = 10;          // ab so vielen Tagen ohne Training: vorsichtig einsteigen (Verletzungen nach Urlaub)
 const ABGLEICH_ALLE_MS = 5 * 60 * 1000;
 const liftsDes = (tag) => [...new Set(tag.uebungen.map((u) => liftVon(u.key)).filter((l) => l !== 'andere'))];
@@ -696,12 +714,6 @@ function App() {
         if (!(await s.meta('einst'))?.offen) { await s.setzeMeta('einst', e); setEinstRoh({ ...STANDARD_EINSTELLUNGEN, ...e }); }
       }
       await hintergrundAbgleichen(sb, s);
-      // Geplante Tage für den Kalender im Feed (nur wenn sich etwas geändert hat; ohne Update 18 still)
-      const plan = JSON.stringify(planTage.current);
-      if (plan !== (await s.meta('plan_tage'))) {
-        const tageListe = planTage.current.map((x) => x.datum), inhalt = Object.fromEntries(planTage.current.map((x) => [x.datum, x.keys]));
-        if (await konto.speicherePlanTage(sb, uid, tageListe, inhalt)) await s.setzeMeta('plan_tage', plan);
-      }
       // Offene Freundschaftsanfragen an mich: roter Hinweis am Feed
       try { const fr = await konto.ladeFreunde(sb); setAnfragen(fr ? fr.filter((x) => x.status === 'offen' && x.richtung === 'rein').length : 0); } catch { /* egal */ }
       try { setCoachOffen(coachZahl(await konto.coachBeziehungen(sb))); } catch { /* ohne Update 32 still */ }
@@ -731,7 +743,19 @@ function App() {
       if (bl?.offen) { await konto.blockHochladen(sb, bl); bl = bl.ende ? null : { ...bl, offen: false }; }
       else bl = await konto.ladeBlock(sb, inf);
       await s.setzeMeta('block', bl); setBlock(bl);
+      // Geplante Tage für Feed-Kalender und Kalender-Abo: erst jetzt, mit dem eben geladenen Block, und gegen den Serverstand
+      // verglichen. Vorher ging auf einem frisch angemeldeten Gerät ein leerer Plan hoch, und das andere merkte es nicht (316)
+      const planFehler = [];
+      try {
+        const e = { ...STANDARD_EINSTELLUNGEN, ...((await s.meta('einst')) ?? {}) };
+        if (!bl || blockDefVon(bl, inf)) {                        // Block ohne bekanntes Programm: Serverstand stehen lassen
+          const kommend = kommendeTage(plantageVon(bl, inf, e)), au = e.ausdauer ? cardioPlanVon(e, kommend).plan : null;
+          const cardio = (au?.einheiten ?? []).filter((x) => x.datum >= heuteLokal()).slice(0, 40).map((x) => ({ datum: x.datum, sport: x.sport, ...beschreibung(x, au) }));
+          await konto.planAbgleichen(sb, uid, planFuerServer(kommend, cardio));
+        }
+      } catch (x) { planFehler.push({ meldung: `${deEn('Kalender-Plan', 'Calendar plan')}: ${x.message}` }); }
       const erg = await abgleichen(sb, s);
+      erg.fehler.push(...planFehler);
       setTrainings(await s.alle());
       setSync({ laeuft: false, zuletzt: new Date().toISOString(), fehler: erg.fehler.length ? erg.fehler : null });
     } catch (e) {
@@ -1325,13 +1349,12 @@ function App() {
   // Programme für die Ansichten (Datei → Definition); der aktive Block nutzt die Version, mit der er gestartet wurde
   const programme = Object.fromEntries(Object.entries(info).map(([d, p]) => [d, p.versionen[p.version] ?? Object.values(p.versionen).at(-1)]));
   for (const [d, p] of Object.entries(info)) if (!p.vorlage) NAMEN[d] = p.name;
-  const blockDef = block ? info[block.datei]?.versionen[block.version] ?? programme[block.datei] : null;
+  const blockDef = blockDefVon(block, info);
   const aktiverBlock = blockDef ? block : null;
   if (aktiverBlock) programme[aktiverBlock.datei] = blockDef;
-  const tage = aktiverBlock ? tageMitOptionen(blockTage(blockDef, { ...aktiverBlock, cut: einst.cut }), aktiverBlock) : [];
+  const tage = plantageVon(aktiverBlock, info, einst);
   // Wer die geplanten Tage sieht, regelt die Freigabe je Freund (Update 21) – hochgeladen wird immer
-  planTage.current = tage.filter((t) => t.datum >= heuteLokal() && !t.uebersprungen).slice(0, 40)
-    .map((t) => ({ datum: t.datum, offset: t.offset, keys: t.uebungen.map((u) => u.key).filter(Boolean), ...(t.label ? { label: t.label } : {}) }));
+  planTage.current = kommendeTage(tage);
   // Erledigt nach Datum des Plantags (bei verschobenen Tagen das neue Datum)
   const datumVon = new Map(tage.map((t) => [t.offset, t.datum]));
   const erledigt = DEMO ? demoErledigt : new Set(trainings.filter((t) => aktiverBlock && t.runId === aktiverBlock.id && t.tagOffset != null && !t.geloescht)
@@ -1459,15 +1482,7 @@ function App() {
   const ausdauerLoeschen = (a) => ausdauerSpeichern({ ...a, geloescht: true });
   // 235/236: geplante Einheit abhaken; Beintage aus dem Kraftplan (Kniebeuge/Kreuzheben) für die Ausdauer-Planung
   const geplantEintragen = (e) => { if (!auPlan) return; ausdauerSpeichern(alsEintrag(e, auPlan, crypto.randomUUID())); setToast({ titel: deEn('Eingetragen', 'Logged'), text: deEn('Zeiten bei Bedarf im Verlauf anpassen.', 'Adjust times in History if needed.') }); };
-  // Beintag: Kniebeuge/Kreuzheben oder mindestens zwei Übungen mit Beinen als Hauptmuskel (Bodybuilding, eigene Pläne)
-  const BEINE = new Set(['quadriceps', 'hamstrings', 'glutes']);
-  const istBeinTag = (t) => t.keys.some((k) => ['squat', 'dead'].includes(liftVon(k))) || t.keys.filter((k) => BEINE.has(uebung(k)?.m?.[0])).length >= 2;
-  // 240/246: Kraft- und Beintage aus dem echten Plan (ab heute, so weit geplant), sonst aus dem Raster des Kombi-Plans
-  const echtBis = planTage.current.at(-1)?.datum ?? null, echt = (d) => echtBis && d >= heuteLokal() && d <= echtBis;
-  const raster = einst.ausdauerPlan?.woche ?? null;
-  const planKraftTag = (d) => (echt(d) ? planTage.current.some((t) => t.datum === d) : !!raster && hatKraft(raster[wochentag(d)]));
-  const planBeinTag = (d) => (echt(d) ? planTage.current.some((t) => t.datum === d && istBeinTag(t)) : !!raster && hatKraft(raster[wochentag(d)]) && einst.ausdauerPlan?.bein?.[wochentag(d)] !== false);
-  const auPlan = aktuellerPlan(einst.ausdauerPlan, { kraftTag: planKraftTag, beinTag: planBeinTag });
+  const { kraftTag: planKraftTag, beinTag: planBeinTag, plan: auPlan } = cardioPlanVon(einst, planTage.current);
   const masseSetzen = (datum, werte) => {
     if (DEMO) { setToast({ titel: 'Nur mit Konto', text: 'Körpermaße speichert das Konto.' }); return; }
     const alt = masse.find((m) => m.datum === datum);
@@ -1602,7 +1617,8 @@ function App() {
     athletTrainings: DEMO ? null : (id) => konto.athletTrainings(supabase(), id),
     athletBlock: DEMO ? null : (id) => konto.athletBlock(supabase(), id),
     wettkampfSpeichern: (m) => { setEinst({ ...einst, wettkaempfe: [...(einst.wettkaempfe ?? []).filter((x) => x.id !== m.id), m] }); setToast({ titel: deEn('Wettkampf gespeichert', 'Meet saved'), text: deEn('Statistik → Kraft → Meine Wettkämpfe', 'Stats → Strength → My meets') }); },
-    kalenderLink: DEMO ? null : async (neu = false) => `${SUPABASE_URL}/functions/v1/kalender?t=${await konto.kalenderToken(supabase(), neu)}`,
+    // v wechselt bei jedem Holen: Google merkt sich den Inhalt je Adresse, dieselbe neu hinzugefügt zeigte den alten Stand (316)
+    kalenderLink: DEMO ? null : async (neu = false) => `${SUPABASE_URL}/functions/v1/kalender?t=${await konto.kalenderToken(supabase(), neu)}&v=${Date.now().toString(36)}`,
     melden: DEMO ? null : (id, name, text = '') => setFeedback({ art: 'meldung', betrifft: id, name, text }),
     programmSpeichern: async (datei, def) => {
       const p = info[datei];

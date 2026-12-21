@@ -548,7 +548,7 @@ function KalenderAbo() {
     catch (e) { setStatus(e.message); }
   };
   return html`<div class="stack unterteil" style="gap:8px"><span class="eyebrow">Kalender-Abo</span>
-    <span class="muted" style="font-size:12.5px">Deine Trainings im Handy-Kalender – aktualisiert sich von selbst. Wer den Link hat, sieht deine Trainingstage.</span>
+    <span class="muted" style="font-size:12.5px">Deine Trainings und Cardio-Einheiten im Handy-Kalender – aktualisiert sich von selbst. Wer den Link hat, sieht deine Trainingstage.</span>
     ${!link ? html`<button class="btn btn-soft btn-sm" style="justify-self:start" onClick=${() => holen()}>Abo-Link holen</button>`
       : html`<input class="text" type="text" readonly value=${link} onFocus=${(e) => e.currentTarget.select()} aria-label="Kalender-Link"/>
         <div class="row" style="gap:6px;flex-wrap:wrap">
@@ -558,7 +558,7 @@ function KalenderAbo() {
         <div class="abo-anleitung">
           <div class="seg" role="group" aria-label="Gerät">${[['android', 'Android'], ['iphone', 'iPhone'], ['pc', 'PC / Outlook']].map(([k, n]) => html`<button key=${k} aria-pressed=${String(geraet === k)} onClick=${() => setGeraet(k)}>${n}</button>`)}</div>
           <ol>${ABO_ANLEITUNG[geraet].map((s, i) => html`<li key=${i}>${s}</li>`)}</ol>
-          <span class="muted" style="font-size:12px">Wichtig: als Abo hinzufügen, nicht als Datei importieren – nur dann aktualisiert es sich (Google etwa alle 8–24 h).</span>
+          <span class="muted" style="font-size:12px">Wichtig: als Abo hinzufügen, nicht als Datei importieren – nur dann aktualisiert es sich (Google etwa alle 8–24 h). Schneller geht es, wenn du den Kalender dort löschst und den Link hier neu holst.</span>
         </div>`}
     ${!link && status ? html`<span class="muted" style="font-size:12.5px">${status}</span>` : null}
   </div>`;
