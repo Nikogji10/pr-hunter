@@ -1719,6 +1719,7 @@ export const EN = new Map([
   ["Client-ID", "Client ID"],
   ["Hantelweg", "Bar path"],
   ["Video: Hantelweg und Tempo", "Video: bar path and velocity"],
+  ["Deine Daten werden geladen …", "Loading your data …"],
 ]);
 
 export const EN_MUSTER = [

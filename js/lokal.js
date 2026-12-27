@@ -4,10 +4,11 @@
 const VERSION = 1;
 const anfrage = (r) => new Promise((ok, fehler) => { r.onsuccess = () => ok(r.result); r.onerror = () => fehler(r.error); });
 
-function oeffne(name) {
+function oeffne(name, merke) {
   const r = indexedDB.open(name, VERSION);
-  r.onupgradeneeded = () => {
+  r.onupgradeneeded = (e) => {
     const db = r.result;
+    if (!e.oldVersion) merke.neu = true; // 322 d: Datenbank wurde gerade erst angelegt
     if (!db.objectStoreNames.contains('trainings')) db.createObjectStore('trainings', { keyPath: 'id' });
     if (!db.objectStoreNames.contains('meta')) db.createObjectStore('meta');
   };
@@ -16,9 +17,11 @@ function oeffne(name) {
 
 /** Speicher für einen Nutzer: { alle, schreibe, entferne, meta, setzeMeta, leeren } (Schnittstelle wie in js/sync.js erwartet). */
 export async function speicherFuer(nutzerId) {
-  const db = await oeffne(`pr-hunter-${nutzerId}`);
+  const merke = { neu: false };
+  const db = await oeffne(`pr-hunter-${nutzerId}`, merke);
   const store = (name, modus = 'readonly') => db.transaction(name, modus).objectStore(name);
   return {
+    neu: merke.neu,
     alle: () => anfrage(store('trainings').getAll()),
     schreibe: (w) => anfrage(store('trainings', 'readwrite').put(w)),
     entferne: (id) => anfrage(store('trainings', 'readwrite').delete(id)),
@@ -37,4 +40,9 @@ export async function speicherFuer(nutzerId) {
 /** Speicher dauerhaft machen (Browser darf ihn dann nicht bei Platzmangel räumen). iOS ignoriert das teils. */
 export async function dauerhaft() {
   try { return (await navigator.storage?.persist?.()) ?? false; } catch { return false; }
+}
+
+/** 322 d: Ist der Speicher schon dauerhaft? (ohne nachzufragen; null = Browser kann es nicht sagen) */
+export async function istDauerhaft() {
+  try { return navigator.storage?.persisted ? await navigator.storage.persisted() : null; } catch { return null; }
 }

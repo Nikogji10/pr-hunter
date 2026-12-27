@@ -44,7 +44,7 @@ export const STIL_WAHL = [
 export const SCHRIFT_WAHL = [['archivo', 'Archivo', 'Kräftig, Standard', '"Archivo"'], ['saira', 'Saira', 'Technisch, eckig', '"Saira"'],
   ['encode', 'Encode Sans', 'Klar und offen', '"Encode Sans"'], ['system', 'System', 'Schrift des Handys', 'system-ui']];
 
-export function Einstellungen({ einst, setEinst, zurueck, konto: k, sync, offen, abgleich, abmelden: raus, exportieren, neuAnmelden, SyncPunkt, kontoLoeschen, anleitung, loeschungAbbrechen = null, emailAendern = null, zuImport = null, zuGewichtImport = null, hilfe = {} }) {
+export function Einstellungen({ einst, setEinst, zurueck, konto: k, sync, offen, abgleich, abmelden: raus, exportieren, neuAnmelden, SyncPunkt, kontoLoeschen, anleitung, loeschungAbbrechen = null, emailAendern = null, zuImport = null, zuGewichtImport = null, hilfe = {}, speicherInfo = null }) {
   const [mail, setMail] = useState(null);                   // null = zu, sonst { text, laeuft, fehler, gesendet }
   const [loeschen, setLoeschen] = useState(null);         // null | { text, laeuft, fehler }
   const [stangeText, setStangeText] = useState(String(inAnzeige(einst.stange)).replace('.', ','));
@@ -351,6 +351,7 @@ export function Einstellungen({ einst, setEinst, zurueck, konto: k, sync, offen,
         <div class="row" style="gap:8px"><button class="btn btn-soft btn-sm" style="flex:1" disabled=${sync.laeuft} onClick=${abgleich}>Jetzt abgleichen</button>
           <button class="btn btn-soft btn-sm" style="flex:1" onClick=${exportieren}>Export als CSV</button></div>
         <span class="muted" style="font-size:12.5px">Zweimal täglich sichert ein GitHub-Job alle Tabellen als CSV in ein privates Repository.</span>
+        ${speicherInfo ? html`<${SpeicherZeile} info=${speicherInfo} sprache=${einst.sprache}/>` : null}
       </section>
       <section class="card pad stack">
         <button class="btn btn-soft btn-block" onClick=${raus}>Abmelden</button>
@@ -379,6 +380,19 @@ export function Einstellungen({ einst, setEinst, zurueck, konto: k, sync, offen,
           ${loeschen.laeuft ? 'Wird vorgemerkt …' : 'In 14 Tagen löschen'}</button></div>
     <//>` : null}
     <p class="muted app-version">${`Version ${APP_VERSION()}`}</p>
+  </div>`;
+}
+
+/** 322 d: Ist der Speicher auf dem Gerät vor dem Räumen geschützt, und wann war er zuletzt leer? */
+function SpeicherZeile({ info, sprache }) {
+  const v = info.verloren, wann = v ? new Date(v.zeit).toLocaleString(sprache === 'en' ? 'en-GB' : 'de-DE', { dateStyle: 'short', timeStyle: 'short' }) : '';
+  return html`<div class="speicher-zeile">
+    <span class=${`speicher-punkt ${info.dauerhaft === true ? 'gut' : info.dauerhaft === false ? 'offen' : ''}`} aria-hidden="true"></span>
+    <span class="muted">${info.dauerhaft === true ? deEn('Speicher auf diesem Gerät geschützt – der Browser räumt ihn nicht von selbst.', 'Storage on this device is protected – the browser won’t clear it on its own.')
+      : info.dauerhaft === false ? deEn('Speicher auf diesem Gerät nicht geschützt – bei Platzmangel darf der Browser ihn räumen. Hochgeladenes bleibt auf dem Server, ein laufendes Training ist doppelt gesichert.',
+        'Storage on this device is not protected – the browser may clear it when space runs low. Uploaded data stays on the server; a running workout is backed up twice.')
+      : deEn('Ob der Speicher geschützt ist, verrät dieser Browser nicht.', 'This browser doesn’t say whether storage is protected.')}
+      ${v ? html`<br/>${deEn(`Zuletzt leer am ${wann} – Daten neu vom Server geholt.`, `Last found empty on ${wann} – data fetched from the server again.`)}` : null}</span>
   </div>`;
 }
 

@@ -3168,3 +3168,83 @@ html:not(.mit-bild) #deck-grund:not(.ohne-bild) { display: none; }
 .sv-farblegende.rechts { left: auto; right: 8px; }
 .sv-auto { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .sv-auto svg { width: 14px; height: 14px; }
+
+/* 318: Leuchtkapsel gleitet mit Feder zum aktiven Reiter, beim Seitenwischen folgt sie dem Finger (app.js kapselZug).
+   Innen derselbe Aufbau wie ein Reiter (Pille 23 + 2 × 15 px, unsichtbare Textzeile) – die Pille sitzt so genau hinter dem
+   Symbol, auch bei anderer Schrift oder Textgröße. Ändern sich Symbolgröße/Abstand der Reiter, hier mitziehen. */
+.tabs nav { position: relative; }
+.tab-kapsel { position: absolute; top: 0; bottom: 0; left: max(4px, env(safe-area-inset-left, 0px));
+  width: calc((100% - max(4px, env(safe-area-inset-left, 0px)) - max(4px, env(safe-area-inset-right, 0px))) / 5);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; pointer-events: none;
+  transform: translateX(calc((var(--tab-i, 0) + var(--tab-zug, 0)) * 100%)); transition: transform .46s cubic-bezier(.34, 1.4, .64, 1), opacity .2s ease; }
+.tab-kapsel i { box-sizing: content-box; width: 23px; height: 23px; padding: 4px 15px; border-radius: 999px; transform: translateY(-1px);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--acc) 38%, transparent), color-mix(in srgb, var(--acc) 22%, transparent));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--acc-hi) 45%, transparent), 0 6px 16px -6px var(--acc-glow); }
+.tab-kapsel span { font-size: 11.5px; visibility: hidden; }
+.tab-kapsel.aus { opacity: 0; }
+.tabs nav.zieht .tab-kapsel { transition: opacity .2s ease; }
+.tabs nav.gleitet .tab-kapsel { transition: transform var(--tab-zug-dauer, 100ms) cubic-bezier(.25, .9, .3, 1), opacity .2s ease; }
+.tabs button[aria-current="page"] svg { background: transparent; }
+
+/* 319: Fenster gleiten beim Schließen hinaus (Kopie aus ui/basis.js abgangKopie, unter neu geöffneten Fenstern).
+   Animationen im Inhalt stehen sofort am Ende – sonst spielten Einblendungen in der Kopie noch einmal ab. */
+.backdrop.abgang { z-index: 39; pointer-events: none; animation: abdunkeln-weg .22s ease forwards; }
+.backdrop.abgang > .sheet { animation: runter .22s cubic-bezier(.4, 0, .9, .6) forwards; }
+.backdrop.abgang > .sheet * { animation-delay: -60s !important; animation-iteration-count: 1 !important; }
+@keyframes abdunkeln-weg { to { background: transparent; } }
+@keyframes runter { to { transform: translateY(100%); } }
+
+/* 320: Lichtpunkt an der Spitze der Fortschrittsbalken – Training (nur die laufende Übung), aktiver Block, Zuordnen, Cardio-Plan,
+   Pausenbalken (eigene Ebene .spitze-ebene in ui/basis.js: verschoben statt gestaucht, gleitet wie der Balken) */
+.fortschritt div i.spitze, .ab-fortschritt i, .ap-balken i { position: relative; }
+.fortschritt div i.spitze::after, .ab-fortschritt i::after, .ap-balken i::after { content: ""; position: absolute; top: 50%; right: -2px; width: 12px; height: 12px; margin-top: -6px;
+  border-radius: 50%; pointer-events: none; background: radial-gradient(circle, #fff 0 22%, color-mix(in srgb, var(--spitze, #fff) 75%, transparent) 40%, transparent 70%); }
+.fortschritt div i.spitze { --spitze: var(--acc-hi); }
+.ab-fortschritt i { --spitze: var(--ok); }
+.ap-balken i { --spitze: #38BDF8; }
+.ab-fortschritt i:is([style*="width:0%"], [style*="width: 0%"])::after, .ap-balken i:is([style*="width:0%"], [style*="width: 0%"])::after { display: none; }
+.pdock-balken.spitze-ebene, .kopf-balken.spitze-ebene { background: none; box-shadow: none; overflow: visible; }
+.spitze-ebene::after { content: ""; position: absolute; right: -3px; top: 50%; width: 6px; height: 6px; margin-top: -3px; border-radius: 50%;
+  background: #fff; box-shadow: 0 0 6px 2px var(--pausenfarbe, #5BD68F); }
+
+/* 321: Lichtstreif fährt einmal über den Hauptknopf auf Heute, wenn er erscheint (Training starten/fortsetzen) */
+.glanz-ein { position: relative; overflow: hidden; }
+.glanz-ein::after { content: ""; position: absolute; inset: 0; pointer-events: none; transform: translateX(-120%);
+  background: linear-gradient(105deg, transparent 30%, rgba(255, 255, 255, .5) 50%, transparent 70%); animation: glanz 1s cubic-bezier(.16, .84, .24, 1) .4s 1 both; }
+
+/* 322 a: Ladebildschirm, solange ein leeres Gerät (neu oder vom Browser geräumt) seine Daten holt */
+.screen.holen { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding-bottom: 80px; }
+.holen-kreis { width: 34px; height: 34px; border-radius: 50%; border: 3px solid color-mix(in srgb, var(--ink) 14%, transparent); border-top-color: var(--acc); animation: dreh .9s linear infinite; }
+/* 322 d: Speicher-Zeile in Einstellungen → Konto und Daten */
+.speicher-zeile { display: grid; grid-template-columns: 8px 1fr; gap: 9px; align-items: start; font-size: 12.5px; line-height: 1.45; }
+.speicher-punkt { width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; background: var(--muted); }
+.speicher-punkt.gut { background: #34C77B; box-shadow: 0 0 8px rgba(52, 199, 123, .6); }
+.speicher-punkt.offen { background: #F5B83D; }
+
+/* 324 Kartenstapel: Kopie der Seite weicht hinter dem Fenster zurück (ui/basis.js stapelAuf/stapelZu) */
+.stapel { position: fixed; inset: 0; z-index: 38; background: #000; pointer-events: none; overflow: hidden; }
+.stapel-karte { position: absolute; inset: 0; overflow: hidden; background: var(--grund), var(--bg); transform-origin: 50% 0;
+  transition: transform .38s cubic-bezier(.2, .8, .2, 1), border-radius .38s ease; will-change: transform; }
+.stapel.auf .stapel-karte { transform: translateY(calc((1 - var(--zug, 0)) * (env(safe-area-inset-top, 0px) + 10px))) scale(calc(1 - (1 - var(--zug, 0)) * .06));
+  border-radius: calc((1 - var(--zug, 0)) * 18px); }
+.stapel.zieht .stapel-karte { transition: none; }
+.stapel-rahmen { position: absolute; top: 0; bottom: 0; overflow: hidden; }   /* left/width = #app (basis.js) */
+.stapel-rahmen > .seite-haupt { min-height: 100%; }
+.stapel-karte *, .stapel-karte *::before, .stapel-karte *::after { animation: none !important; transition: none !important; }
+.stapel-karte .glanz-ein::after { content: none; }
+html.stapel-an :is(.dock, .dock-mini, .sp-bubble, .sp-karte) { z-index: 39; }   /* echte Leisten laufen weiter, liegen über der Kopie */
+
+/* 325 Welle beim Antippen von Listenzeilen (ui/basis.js welle) */
+@property --welle-r { syntax: "<length>"; inherits: false; initial-value: 0px; }
+.sm-punkt, button.plan-item { position: relative; }
+.welle-an::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: radial-gradient(circle at var(--wx, 50%) var(--wy, 50%), color-mix(in srgb, var(--ink) 15%, transparent) var(--welle-r), transparent calc(var(--welle-r) + 1px));
+  animation: welle .6s cubic-bezier(.2, .7, .3, 1) forwards; }
+@keyframes welle { 0% { --welle-r: 0px; opacity: 1; } 60% { opacity: 1; } 100% { --welle-r: var(--wd, 300px); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .welle-an::after { content: none; } }
+
+/* 326 Lichtkante: feine helle Kante oben links an jeder Karte (Licht von oben), innen am Rand, nur über eine Maske */
+.card { position: relative; }
+.card::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
+  background: linear-gradient(165deg, rgba(255, 255, 255, .2), rgba(255, 255, 255, .05) 28%, transparent 55%, transparent 82%, rgba(255, 255, 255, .04));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }

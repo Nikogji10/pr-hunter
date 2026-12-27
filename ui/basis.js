@@ -375,6 +375,7 @@ export function KopfPause({ timer, setTimer }) {
       <button onClick=${() => setTimer(pausePlus(timer))} aria-label="30 Sekunden mehr">+30</button>
       <button class="kopf-zu" onClick=${() => setTimer(null)} aria-label="Pause beenden"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></span>
     <i class="kopf-balken" style=${`transform:scaleX(${anteil})`}></i>
+    ${rest > 0 && anteil > 0 ? html`<i class="kopf-balken spitze-ebene" aria-hidden="true" style=${`transform:translateX(${(anteil - 1) * 100}%)`}></i>` : null}
   </div>`;
 }
 
@@ -401,6 +402,7 @@ function PausenDock({ timer, setTimer, oeffnen, zusatz, fortschritt = null }) {
     </div>
     ${f?.length ? html`<div class="pdock-fortschritt" role="progressbar" aria-label="Erledigte Sätze je Übung">${f.map(([fertig, alle], i) => html`<span key=${i} style=${`flex:${alle}`}><i style=${`transform:scaleX(${alle ? fertig / alle : 0})`}></i></span>`)}</div>` : null}
     <i class="pdock-balken" style=${`transform:scaleX(${anteil})`}></i>
+    ${rest > 0 && anteil > 0 ? html`<i class="pdock-balken spitze-ebene" aria-hidden="true" style=${`transform:translateX(${(anteil - 1) * 100}%)`}></i>` : null}
   </div>`;
 }
 
@@ -638,6 +640,145 @@ addEventListener('popstate', (e) => {
   if (e.state?.wurzel) { e.stopImmediatePropagation(); zurueckAbbrechen(); }
 });
 
+// 319: Fenster gleiten beim Schließen hinaus. Die echte Ebene ist sofort weg (Zustand, Zurück-Taste und Verlauf bleiben wie
+// bisher); hinaus gleitet eine Kopie direkt unter <body> (nicht neben dem Original – fremde Knoten bringen Preacts Reihenfolge
+// durcheinander). Sie nimmt keine Klicks an und entfernt sich selbst. Aus bei „Bewegung reduzieren“.
+const RUHIG = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+function abgangKopie(b) {
+  if (!b?.isConnected || RUHIG?.matches || !b.classList.contains('backdrop')) return;
+  const kopie = b.cloneNode(true);
+  kopie.classList.add('abgang'); kopie.setAttribute('aria-hidden', 'true');
+  for (const e of kopie.querySelectorAll('[id], [role="dialog"]')) { e.removeAttribute('id'); e.removeAttribute('role'); e.removeAttribute('aria-modal'); }
+  for (const v of kopie.querySelectorAll('video, audio, iframe')) v.remove();
+  // Was cloneNode nicht mitnimmt: eingegebene Werte, Zeichenflächen, Scrollstand
+  const felder = b.querySelectorAll('input, textarea, select'), kf = kopie.querySelectorAll('input, textarea, select');
+  felder.forEach((f, i) => { try { if (kf[i] && f.type !== 'file') { kf[i].removeAttribute('name'); kf[i].value = f.value; kf[i].checked = f.checked; } } catch { /* egal */ } });
+  const fl = b.querySelectorAll('canvas'), kl = kopie.querySelectorAll('canvas');
+  fl.forEach((c, i) => { try { kl[i]?.getContext('2d')?.drawImage(c, 0, 0); } catch { /* egal */ } });
+  document.body.append(kopie);
+  const s = b.querySelector(':scope > .sheet'), ks = kopie.querySelector(':scope > .sheet');
+  if (s && ks) ks.scrollTop = s.scrollTop;
+  const weg = () => kopie.remove();
+  ks?.addEventListener('animationend', (e) => { if (e.target === ks) weg(); });   // Ereignisse der Kinder steigen auf
+  setTimeout(weg, 450);
+}
+
+// #################################################################
+// 324 Kartenstapel: Öffnet ein Fenster, weicht die Seite dahinter zurück (etwas kleiner, runde Ecken). Die echte Seite darf
+// kein transform bekommen – Fenster darin (position: fixed) wären sonst gefangen. Deshalb gleitet eine Kopie in eigener
+// Ebene direkt unter <body> (z 38: über Kopf, Leisten und Tab-Leiste, unter Abgangs-Kopie 39 und Fenstern 40).
+// Im Training aus: dort laufen Uhr und Pause im Kopf weiter, eine Kopie stünde still – und Fenster gehen ständig auf.
+// Schwebende Leisten (Pause, Spotify) bleiben echt und liegen solange über der Kopie (CSS html.stapel-an).
+// #################################################################
+let stapel = null, stapelZahl = 0, stapelWeg = 0;
+function seitenKopie(el) {
+  const k = el.cloneNode(true);
+  // Was cloneNode nicht mitnimmt: Eingaben, Zeichenflächen, Scrollstand – vor dem Entfernen der Fenster (gleiche Reihenfolge)
+  const fo = el.querySelectorAll('input, textarea, select'), fk = k.querySelectorAll('input, textarea, select');
+  fk.forEach((f, i) => { try { f.removeAttribute('name'); if (f.type !== 'file') { f.value = fo[i].value; f.checked = fo[i].checked; } } catch { /* egal */ } });
+  const co = el.querySelectorAll('canvas'), ck = k.querySelectorAll('canvas');
+  ck.forEach((c, i) => { try { c.getContext('2d')?.drawImage(co[i], 0, 0); } catch { /* egal */ } });
+  const so = [...el.querySelectorAll('*')], sk = [...k.querySelectorAll('*')], scroll = [];
+  so.forEach((e, i) => { if (e.scrollTop || e.scrollLeft) scroll.push([sk[i], e.scrollTop, e.scrollLeft]); });
+  for (const b of k.querySelectorAll('.backdrop')) b.remove();
+  for (const v of k.querySelectorAll('video, audio')) { v.removeAttribute('autoplay'); v.muted = true; v.preload = 'metadata'; }
+  for (const f of k.querySelectorAll('iframe')) f.remove();
+  // ids nur außerhalb von SVG weg (Verläufe/Masken in SVG verweisen per url(#…) darauf)
+  if (k.id) k.removeAttribute('id');
+  for (const e of k.querySelectorAll('[id]:not(svg *)')) e.removeAttribute('id');
+  return { k, scroll };
+}
+function stapelInhalt(karte) {
+  const app = document.getElementById('app'), haupt = app?.querySelector('.seite-haupt');
+  if (!haupt) return false;
+  karte.replaceChildren();
+  // Grund wie die Seite: Hintergrundbild (weichgezeichnet, abgedunkelt) oder Seitenfarbe
+  const bg = document.documentElement.classList.contains('mit-bild') ? document.getElementById('hintergrund') : null;
+  if (bg?.style.backgroundImage) {
+    const g = document.createElement('div');
+    g.className = 'deck-bild'; g.style.backgroundImage = bg.style.backgroundImage;
+    for (const v of ['--px', '--py', '--bild-dunkel']) g.style.setProperty(v, bg.style.getPropertyValue(v));
+    karte.append(g);
+  }
+  karte.classList.toggle('ohne-bild', !bg?.style.backgroundImage);
+  // Karte = ganzer Bildschirm (wie body; die Tab-Leiste ist so breit), die Seite im Rahmen mit der Fläche von #app
+  const rahmen = document.createElement('div'), seite = seitenKopie(haupt), leisten = [...app.querySelectorAll(':scope > * > .tabs')].map(seitenKopie);
+  rahmen.className = 'stapel-rahmen';
+  rahmen.style.left = `${app.offsetLeft}px`; rahmen.style.width = `${app.offsetWidth}px`;
+  seite.k.style.paddingTop = `${app.offsetTop}px`;
+  rahmen.append(seite.k);
+  karte.append(rahmen, ...leisten.map((l) => l.k));
+  // Scrollstand erst im Dokument: Rahmen wie das Fenster (Kopfleiste bleibt sticky oben), innere Bereiche wie im Original
+  return () => {
+    rahmen.scrollTop = scrollY / (parseFloat(getComputedStyle(document.documentElement).zoom) || 1);   // scrollY in Bildpunkten, scrollTop in gezoomten Pixeln
+    for (const [e, top, links] of [seite, ...leisten].flatMap((x) => x.scroll)) { e.scrollTop = top; e.scrollLeft = links; }
+  };
+}
+function stapelAuf(el) {
+  if (RUHIG?.matches || !el?.isConnected || document.documentElement.dataset.ansicht === 'training') return false;
+  if (++stapelZahl > 1) return true;
+  if (stapel) {                                                  // noch beim Zurückgleiten: einfach wieder zurückweichen
+    clearTimeout(stapelWeg);
+    stapel.classList.remove('zieht'); stapel.style.removeProperty('--zug'); stapel.classList.add('auf');
+    return true;
+  }
+  const st = document.createElement('div'), karte = document.createElement('div');
+  st.className = 'stapel'; st.setAttribute('aria-hidden', 'true'); st.inert = true;
+  karte.className = 'stapel-karte';
+  st.append(karte);
+  const fertig = stapelInhalt(karte);
+  if (!fertig) return true;
+  document.body.append(st);
+  fertig();
+  document.documentElement.classList.add('stapel-an');
+  stapel = st;
+  void karte.offsetWidth;                                        // Startlage zeichnen, dann zurückweichen
+  st.classList.add('auf');
+  return true;
+}
+function stapelZu() {
+  stapelZahl = Math.max(0, stapelZahl - 1);
+  if (stapelZahl || !stapel) return;
+  const st = stapel;
+  // Ein Bild später: die Seite hat dann den Stand nach dem Fenster (z. B. eingetragener Satz) – frisch kopieren, zurückgleiten
+  requestAnimationFrame(() => {
+    if (stapel !== st || stapelZahl) return;
+    const fertig = stapelInhalt(st.firstElementChild);
+    if (fertig) fertig();
+    st.classList.remove('zieht', 'auf'); st.style.removeProperty('--zug');
+    stapelWeg = setTimeout(() => {
+      st.remove();
+      if (stapel === st) { stapel = null; document.documentElement.classList.remove('stapel-an'); }
+    }, 400);
+  });
+}
+// 325 Welle: Antippen einer Listenzeile (Einstellungen, Seitenmenü, Planliste) – ein Kreis breitet sich vom Finger aus.
+// Nur über eine Klasse + CSS-Variablen, kein eigener Knoten (fremde Knoten bringen Preacts Reihenfolge durcheinander).
+const WELLE = '.einst-punkt, .sm-punkt, button.plan-item';
+function welle(e) {
+  if (e.button > 0 || RUHIG?.matches) return;
+  const z = e.target?.closest?.(WELLE);
+  if (!z || z.disabled || z.closest('.stapel, .seite-nachbar')) return;
+  const r = z.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  // Lage als Anteil (unabhängig von der Textgröße/zoom), Radius bis zur fernsten Ecke in Layout-Pixeln
+  const fx = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), fy = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
+  const d = Math.hypot(Math.max(fx, 1 - fx) * z.offsetWidth, Math.max(fy, 1 - fy) * z.offsetHeight);
+  z.style.setProperty('--wx', `${(fx * 100).toFixed(1)}%`); z.style.setProperty('--wy', `${(fy * 100).toFixed(1)}%`);
+  z.style.setProperty('--wd', `${Math.ceil(d) + 2}px`);
+  z.classList.remove('welle-an'); void z.offsetWidth; z.classList.add('welle-an');
+  clearTimeout(z.welleZeit); z.welleZeit = setTimeout(() => z.classList.remove('welle-an'), 700);
+}
+if (typeof addEventListener === 'function') addEventListener('pointerdown', welle, { capture: true, passive: true });
+
+/** Fenster wird nach unten gezogen: Seite kommt im gleichen Maß nach vorn (anteil 0–1; null = zurück in die Ruhelage). */
+function stapelZiehen(anteil) {
+  if (!stapel || stapelZahl !== 1) return;
+  stapel.classList.toggle('zieht', anteil != null);
+  if (anteil == null) stapel.style.removeProperty('--zug');
+  else stapel.style.setProperty('--zug', String(Math.max(0, Math.min(1, anteil))));
+}
+
 export function Sheet({ zu, children, label = 'Dialog', voll = false }) {
   const zuRef = useRef(zu);
   zuRef.current = zu;
@@ -658,7 +799,13 @@ export function Sheet({ zu, children, label = 'Dialog', voll = false }) {
     };
   }, []);
   // Nach unten wegziehen: nur wenn der Inhalt ganz oben steht und die Geste eindeutig nach unten geht
-  const ref = useRef(null), zug = useRef(null);
+  const ref = useRef(null), zug = useRef(null), gezogen = useRef(false);
+  // 319: Schließen per ✕, Zurück oder Tippen daneben – eine Kopie gleitet hinaus (Ebene beim Öffnen gemerkt)
+  useLayoutEffect(() => {
+    const b = ref.current?.parentElement;
+    const gestapelt = !voll && stapelAuf(b);                    // 324: Seite dahinter weicht zurück
+    return () => { if (!gezogen.current) abgangKopie(b); if (gestapelt) stapelZu(); };
+  }, []);
   const start = (e) => {
     // am Griff bzw. festen Fensterkopf (bleiben beim Scrollen oben stehen) immer, sonst nur, wenn der Inhalt ganz oben steht
     const griff = !!e.target.closest?.('.grab, .sheet-kopf');
@@ -677,6 +824,7 @@ export function Sheet({ zu, children, label = 'Dialog', voll = false }) {
     }
     z.dy = Math.max(0, dy);
     s.style.transform = `translateY(${z.dy}px)`;
+    stapelZiehen(z.dy / (s.offsetHeight || 1));
     if (e.cancelable) e.preventDefault();
   };
   const loslassen = () => {
@@ -686,10 +834,12 @@ export function Sheet({ zu, children, label = 'Dialog', voll = false }) {
     s.classList.remove('zieht');
     const schnell = z.dy > 50 && Date.now() - z.t0 < 250;
     if (schnell || z.dy > Math.min(140, s.offsetHeight * 0.3)) {
+      gezogen.current = true;                                   // ist schon draußen – keine Abgangs-Kopie (319)
       s.style.transition = 'transform .16s ease-in'; s.style.transform = 'translateY(100%)';
       setTimeout(() => zuRef.current(), 150);
     } else {
       s.style.transition = 'transform .2s ease'; s.style.transform = '';
+      stapelZiehen(null);
     }
   };
   useEffect(() => {

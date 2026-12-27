@@ -227,7 +227,8 @@ export function Training({ t, setT, timer, setTimer, einst, toast, lichter, mini
       <div class="fortschritt" style="width:100%" role="progressbar" aria-valuemin="0" aria-valuemax=${gesamt.length} aria-valuenow=${gesamt.filter((s) => s.erledigt).length}
         aria-label="Erledigte Sätze">${t.karten.map((k) => {
           const s = k.gruppen.flatMap((g) => g.saetze);
-          return html`<div key=${k.id} style=${`flex:${s.length}`}><i style=${`width:${(s.filter((x) => x.erledigt).length / s.length) * 100}%`}></i></div>`;
+          const f = s.filter((x) => x.erledigt).length / s.length;   // 320: Lichtpunkt nur an der Übung, die gerade läuft
+          return html`<div key=${k.id} style=${`flex:${s.length}`}><i class=${f > 0 && f < 1 ? 'spitze' : null} style=${`width:${f * 100}%`}></i></div>`;
         })}</div>
     </header>
 

@@ -71,6 +71,35 @@ const VORLAGEN = ['pr_hybrid_candito_pana', 'candito_int_adv_bench', 'candito_6_
 const { STANDARD_EINSTELLUNGEN } = konto;
 // Rechner und Timer liegen seit 172 im Seitenmenü (☰ oder Wischen vom linken Rand)
 const TABS = [['heute', 'Heute'], ['programme', 'Programme'], ['verlauf', 'Verlauf'], ['feed', 'Feed'], ['statistik', 'Statistik']];
+// 318: Kapsel der Tab-Leiste beim Seitenwischen. anteil −1 … 1 = Weg zum Nachbarreiter; ohne dauer folgt sie direkt dem
+// Finger, mit dauer gleitet sie in dieser Zeit (wie die Seite). --tab-i setzt sonst nur Preact.
+function kapselZug(anteil, dauer) {
+  const k = document.querySelector('.tab-kapsel'), nav = k?.parentElement;
+  if (!k) return;
+  nav.classList.toggle('zieht', dauer == null); nav.classList.toggle('gleitet', dauer != null);
+  if (dauer != null) k.style.setProperty('--tab-zug-dauer', `${dauer}ms`);
+  k.style.setProperty('--tab-zug', String(anteil));
+}
+// Nach der Geste: index = neuer Reiter (Wechsel geschafft) – die Kapsel steht schon dort, wird nur ohne Übergang umgerechnet
+function kapselFertig(index) {
+  const k = document.querySelector('.tab-kapsel'), nav = k?.parentElement;
+  if (!k) return;
+  nav.classList.add('zieht'); nav.classList.remove('gleitet');
+  if (index != null && index >= 0) k.style.setProperty('--tab-i', String(index));
+  k.style.setProperty('--tab-zug', '0');
+  void k.offsetWidth;
+  nav.classList.remove('zieht');
+}
+// 323: zweite Sicherung des laufenden Trainings in localStorage. Räumt der Browser IndexedDB (Anmeldung in localStorage
+// bleibt), war das Training sonst weg. { t: Zeitpunkt, w: Training }; t steht auch in IndexedDB (Meta laufend-t).
+const laufKopieSchluessel = (uid) => `prh-laufend-${uid}`;
+function laufKopieLesen(uid) { try { return JSON.parse(localStorage.getItem(laufKopieSchluessel(uid)) ?? 'null'); } catch { return null; } }
+function laufKopieSchreiben(uid, training, t) {
+  try {
+    if (training) localStorage.setItem(laufKopieSchluessel(uid), JSON.stringify({ t, w: training }));
+    else localStorage.removeItem(laufKopieSchluessel(uid));
+  } catch { /* voll oder gesperrt: IndexedDB reicht */ }
+}
 // Plantage aus Block, Programmen und Einstellungen – dieselbe Rechnung für die Anzeige und den Upload im Abgleich (316)
 const blockDefVon = (block, info) => { const p = block ? info[block.datei] : null; return p ? p.versionen[block.version] ?? p.versionen[p.version] ?? Object.values(p.versionen).at(-1) : null; };
 const plantageVon = (block, info, einst) => { const def = blockDefVon(block, info); return def ? tageMitOptionen(blockTage(def, { ...block, cut: einst.cut }), block) : []; };
@@ -390,9 +419,9 @@ function Heute({ ausdauer = [], ausdauerPlan = null, ausdauerSpeichern = null, a
         </button>`;
       })}</div>
       ${/* 310: läuft schon ein Training (auch frei, wiederholt, mit Freund oder anderer Plantag), heißt der Hauptknopf „fortsetzen“ */ ''}
-      ${training ? html`<button class="btn btn-go btn-block modern" onClick=${fortsetzen}>${training.bearbeiten ? 'Bearbeitung fortsetzen' : 'Training fortsetzen'}</button>
+      ${training ? html`<button class="btn btn-go btn-block modern glanz-ein" onClick=${fortsetzen}>${training.bearbeiten ? 'Bearbeitung fortsetzen' : 'Training fortsetzen'}</button>
         ${training.planDatum !== tag.datum ? html`<span class="muted laeuft-hinweis">${deEn(`Läuft seit ${uhrzeit(training.start)} Uhr`, `Running since ${uhrzeit(training.start)}`)}</span>` : null}`
-        : html`<button class="btn btn-go btn-block modern" onClick=${() => starten(tag)}>${tag.datum === HEUTE ? 'Training starten' : 'Vorziehen und starten'}</button>`}
+        : html`<button class="btn btn-go btn-block modern glanz-ein" onClick=${() => starten(tag)}>${tag.datum === HEUTE ? 'Training starten' : 'Vorziehen und starten'}</button>`}
       ${!training ? html`<div class="heute-knoepfe modern">${tagOption ? html`<button class="btn btn-soft btn-sm" onClick=${() => setSheet('verschieben')}>Verschieben</button>
         <button class="btn btn-soft btn-sm" onClick=${() => setSheet('ueberspringen')}>Überspringen</button>` : null}
         <button class="btn btn-soft btn-sm" onClick=${freiStarten}>Ohne Plan</button></div>` : null}
@@ -492,6 +521,7 @@ function App() {
   const [menue, setMenue] = useState(false);
   const [glossar, setGlossar] = useState(false);                // 163: Begriffe erklärt
   const [feedback, setFeedback] = useState(null);              // 126: { art, betrifft, name }
+  const [speicherDauerhaft, setSpeicherDauerhaft] = useState(null); // 322 d: Ergebnis von navigator.storage.persist()
   const [neueVersion, setNeueVersion] = useState(false);        // 126 g                     // 172: Seitenmenü mit Werkzeugen
   const [rechnerArt, setRechnerArt] = useState(() => { const a = ausAdresse(); return a.ansicht === 'rechner' ? a.key : null; });
   const wischRef = useRef({});
@@ -632,8 +662,17 @@ function App() {
     setNutzer(n);
     const s = await speicherFuer(n.id);
     sp.current = s;
-    const [tr, me, bl, ei, lauf, inf, ue, an, zf, pause, ma] = await Promise.all(['', 'messwerte', 'block', 'einst', 'laufend', 'programme', 'uebungen', 'anpassungen', 'zusammen', 'pause', 'masse']
+    const [tr, me, bl, ei, laufIdb, inf, ue, an, zf, pause, ma, laufT] = await Promise.all(['', 'messwerte', 'block', 'einst', 'laufend', 'programme', 'uebungen', 'anpassungen', 'zusammen', 'pause', 'masse', 'laufend-t']
       .map((k) => (k ? s.meta(k) : s.alle())));
+    // 323: laufendes Training zusätzlich aus localStorage – gewinnt, wenn IndexedDB leer oder älter ist
+    let lauf = laufIdb;
+    const kopie = laufKopieLesen(n.id);
+    if (kopie?.w && (!laufIdb || kopie.t > (laufT ?? 0))) { lauf = kopie.w; s.setzeMeta('laufend', lauf).catch(() => {}); s.setzeMeta('laufend-t', kopie.t).catch(() => {}); }
+    // 322 d: Speicher neu angelegt, obwohl dieses Gerät schon Daten hatte → vermerken (Einstellungen → Konto und Daten)
+    const vermerk = `prh-speicher-da-${n.id}`;
+    const verloren = s.neu && !!speicher.lies(vermerk);
+    if (verloren) speicher.schreib('prh-speicher-verloren', JSON.stringify({ zeit: new Date().toISOString(), training: !!kopie?.w }));
+    speicher.schreib(vermerk, '1');
     setMasse(ma ?? []);
     zusammenSetzen(zf);
     setTrainings(tr);
@@ -646,8 +685,19 @@ function App() {
     setTraining(lauf);
     if (lauf && pause?.ende > Date.now()) setTimer(pause);          // laufende Pause übersteht das Schließen der App
     setInfo(inf && Object.keys(inf).length ? inf : await vorlagenAusDateien());
+    dauerhaft().then((d) => setSpeicherDauerhaft(d));
+    // 322 a: nichts auf dem Gerät (neues Gerät oder vom Browser geräumt) – nicht wie ein neues Konto mit Vorname-Abfrage
+    // und leeren Seiten starten, sondern warten, bis der erste Abgleich die Daten geholt hat (höchstens 15 s)
+    if (!ei && !inf && !tr.length && navigator.onLine) {
+      setPhase('holen');
+      await Promise.race([abgleich(), new Promise((ok) => setTimeout(ok, 15_000))]);
+      setPhase('bereit');
+      if (verloren) setToast({ titel: deEn('Speicher war leer', 'Storage was empty'), text: kopie?.w
+        ? deEn('Der Browser hatte die Daten auf dem Handy geräumt. Alles ist neu vom Server geholt, das laufende Training war extra gesichert.', 'The browser had cleared the data on this phone. Everything was fetched from the server again; the running workout was backed up separately.')
+        : deEn('Der Browser hatte die Daten auf dem Handy geräumt. Alles ist neu vom Server geholt.', 'The browser had cleared the data on this phone. Everything was fetched from the server again.') });
+      return;
+    }
     setPhase('bereit');
-    dauerhaft();
     abgleich();
   }
 
@@ -826,7 +876,13 @@ function App() {
   }, [phase]);
 
   // Laufendes Training bei jeder Änderung sichern (übersteht Neuladen, Akku leer, App-Wechsel)
-  useEffect(() => { if (!DEMO && sp.current && phase === 'bereit') sp.current.setzeMeta('laufend', training ?? null).catch(() => {}); }, [training]);
+  useEffect(() => {
+    if (DEMO || !sp.current || phase !== 'bereit') return;
+    const t = Date.now();
+    laufKopieSchreiben(nutzer?.id, training, t);                  // 323: sofort (synchron), übersteht auch ein geräumtes IndexedDB
+    sp.current.setzeMeta('laufend', training ?? null).catch(() => {});
+    sp.current.setzeMeta('laufend-t', training ? t : null).catch(() => {});
+  }, [training]);
   useEffect(() => { if (!DEMO && sp.current && phase === 'bereit') sp.current.setzeMeta('pause', timer ?? null).catch(() => {}); }, [timer]);
   useEffect(() => { if (!toast) return; const id = setTimeout(() => setToast(null), 3200); return () => clearTimeout(id); }, [toast]);
   useEffect(() => { thema(einst.thema); speicher.schreib('prh-thema', einst.thema ?? 'system'); }, [einst.thema]);
@@ -1147,7 +1203,7 @@ function App() {
     }, 900);
   });
   // 172/178: Wischen – Seitenwechsel auf den Reitern, vom linken Rand überall das Menü
-  const zugZoom = useRef(1);
+  const zugZoom = useRef(1), zugBreite = useRef(1), kapselI = useRef(0);
   const zugSeit = useRef(0);
   const zugNachholen = useRef([]);                              // schnell hinterher gewischt: Warteschlange, nacheinander mit kurzem Gleiten
   const zugObj = useRef(null);
@@ -1214,6 +1270,7 @@ function App() {
           document.querySelectorAll('.seite-nachbar').forEach((x) => x.remove());
           for (const el of [hauptRef.current, unterInhaltRef.current]) if (el) { el.style.transform = ''; el.style.visibility = ''; el.style.willChange = ''; el.classList.remove('gleitet'); }
           ebeneRef.current = null; unterInhaltRef.current = null; zugUnter.current = null;
+          kapselFertig(null);
         }
         zugSeit.current = Date.now();
         zugZoom.current = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;   // einmal je Geste, nicht je Bewegung
@@ -1253,6 +1310,7 @@ function App() {
         rahmen.className = 'seite-nachbar';
         rahmen.setAttribute('aria-hidden', 'true');
         rahmen.style.left = `${app.offsetLeft}px`; rahmen.style.width = `${app.offsetWidth}px`;
+        zugBreite.current = app.offsetWidth || 1;
         bild.style.paddingTop = `${app.offsetTop}px`;
         bild.style.transform = `translateX(${art === 'weiter' ? 'calc(100% + 16px)' : 'calc(-100% - 16px)'})`;
         rahmen.append(bild);
@@ -1275,6 +1333,7 @@ function App() {
         if (zugUnter.current && !ebeneRef.current) { if (hauptRef.current) hauptRef.current.style.transform = `translateX(${d * 0.35}px)`; return; }
         (unterInhaltRef.current ?? hauptRef.current).style.transform = `translateX(${d}px)`;
         if (ebeneRef.current) ebeneRef.current.style.transform = `translateX(calc(${art === 'weiter' ? '100% + 16px' : '-100% - 16px'} + ${d}px))`;
+        if (!zugUnter.current && ebeneRef.current) kapselZug(Math.max(-1, Math.min(1, -d / zugBreite.current)));
       },
       ende: (art, erfolg, dauer = 100) => {
         if (art === 'menue') {
@@ -1299,6 +1358,7 @@ function App() {
         for (const el of [haupt, ebene]) if (el) { el.classList.add('gleitet'); el.style.transitionDuration = `${dauer}ms`; }
         if (haupt) haupt.style.transform = erfolg ? `translateX(${art === 'weiter' ? 'calc(-100% - 16px)' : 'calc(100% + 16px)'})` : 'translateX(0)';
         if (ebene) ebene.style.transform = erfolg ? 'translateX(0)' : `translateX(${art === 'weiter' ? 'calc(100% + 16px)' : 'calc(-100% - 16px)'})`;
+        if (!unterWechsel && ebene) kapselZug(erfolg ? (art === 'weiter' ? 1 : -1) : 0, dauer);
         setTimeout(() => {
           zugUnter.current = null;
           const key = unterWechsel ? 'unter' : wischRef.current[art === 'weiter' ? 'weiterKey' : 'zurueckKey'];
@@ -1323,7 +1383,7 @@ function App() {
             let deckAus = null;
             if (deckt) { rahmen.style.zIndex = '21'; rahmen.style.bottom = `${document.querySelector('.tabs')?.offsetHeight ?? 0}px`; deckAus = deckAn(); }
             if (haupt) { haupt.style.opacity = deckt ? '' : '0.001'; haupt.classList.remove('gleitet'); haupt.style.transform = ''; haupt.style.transitionDuration = ''; }
-            if (unterWechsel) unterWechsel(); else gehe(key);
+            if (unterWechsel) unterWechsel(); else { kapselFertig(TABS.findIndex(([k]) => k === key)); gehe(key); }
             const bilder = 2, nachBildern = (n, f) => (n ? requestAnimationFrame(() => nachBildern(n - 1, f)) : f());
             nachBildern(bilder, () => {
               const neu = unterWechsel ? hauptRef.current?.querySelector('.unter-inhalt') ?? haupt : haupt;
@@ -1335,6 +1395,7 @@ function App() {
             });
           } else {
             if (haupt) { haupt.classList.remove('gleitet'); haupt.style.transform = ''; }
+            if (!unterWechsel) kapselFertig(null);
             fertig();
           }
         }, dauer + 10);
@@ -1343,6 +1404,8 @@ function App() {
   zugObj.current = wischZug;
   if (phase === 'fehler') return html`<div class="screen"><span class="logo" style="margin-top:20px"><b>PR</b> Hunter</span><p class="fehler">Start fehlgeschlagen: ${fehler}</p></div>`;
   if (phase === 'laden') return html`<div class="screen"><span class="logo" style="margin-top:20px"><b>PR</b> Hunter</span><p class="muted">Lade …</p></div>`;
+  if (phase === 'holen') return html`<div class="screen holen"><span class="logo"><b>PR</b> Hunter</span><i class="holen-kreis" aria-hidden="true"></i>
+    <p class="muted">Deine Daten werden geladen …</p></div>`;
   if (phase === 'anmelden') return html`<${Anmeldung} angemeldet=${(s) => starte({ id: s.user.id, email: s.user.email })}
     zurueck=${nutzer ? () => setPhase('bereit') : null}/>`;
 
@@ -1705,7 +1768,8 @@ function App() {
     location.reload();
   };
 
-  jetzt.current = { ansicht, key: ansicht === 'uebung' ? uebungAnsicht?.key ?? null : ansicht === 'rechner' ? rechnerArt : null };
+  if (document.documentElement.dataset.ansicht !== ansicht) document.documentElement.dataset.ansicht = ansicht;   // 324: Kartenstapel im Training aus
+  jetzt.current = { ansicht, key:ansicht === 'uebung' ? uebungAnsicht?.key ?? null : ansicht === 'rechner' ? rechnerArt : null };
   {
     const i = TABS.findIndex(([k]) => k === ansicht);
     wischRef.current = { reiter: i >= 0, zurueck: i > 0 ? () => gehe(TABS[i - 1][0]) : null, weiter: i >= 0 && i < TABS.length - 1 ? () => gehe(TABS[i + 1][0]) : null,
@@ -1746,6 +1810,7 @@ function App() {
       : ansicht === 'einstellungen' ? html`<${Einstellungen} einst=${einstUi} setEinst=${setEinst} SyncPunkt=${SyncPunkt} zurueck=${() => gehe('heute')}
           konto=${nutzer} sync=${sync} offen=${offen} abgleich=${abgleich} abmelden=${raus} exportieren=${exportieren}
           neuAnmelden=${() => setPhase('anmelden')} kontoLoeschen=${DEMO ? null : kontoLoeschen} anleitung=${() => setEinf(true)} emailAendern=${DEMO ? null : emailAendern}
+          speicherInfo=${DEMO ? null : { dauerhaft: speicherDauerhaft, verloren: (() => { try { return JSON.parse(speicher.lies('prh-speicher-verloren') ?? 'null'); } catch { return null; } })() }}
           zuImport=${DEMO ? null : () => gehe('import')} zuGewichtImport=${DEMO ? null : () => gehe('gewicht')} hilfe=${{ sichern, einspielen, kalender: tage.length ? kalender : null, datenschutz: () => gehe('datenschutz'), feedback: DEMO ? null : () => setFeedback({ art: 'feedback' }) }}
           loeschungAbbrechen=${DEMO ? null : async () => { await konto.kontoLoeschenAbbrechen(supabase()); setEinst({ ...einst, loeschenAb: null, vergleich: true, feedTeilen: true }); setToast({ titel: 'Löschung abgebrochen', text: 'Dein Konto bleibt.' }); }}/>`
       : html`<${Heute} ausdauer=${ausdauer} ausdauerPlan=${auPlan} ausdauerSpeichern=${ausdauerSpeichern} ausdauerLoeschen=${ausdauerLoeschen} geplantEintragen=${geplantEintragen} beschwerdeMelden=${DEMO ? null : () => setBeschwerdeOffen(true)}
@@ -1759,6 +1824,9 @@ function App() {
   const leiste = training && ansicht !== 'training';
   const unten = 84 + (timer && !imTraining ? 76 : 0) + (leiste ? 70 : 0);   // Platz für Tabs und Dock
   const aktiverTab = ansicht === 'training' || ansicht === 'rechner' ? 'heute' : ansicht === 'uebung' ? (['training', 'heute'].includes(uebungAnsicht?.zurueck) ? 'heute' : uebungAnsicht?.zurueck === 'statistik' ? 'statistik' : 'verlauf') : ansicht === 'einstellungen' ? 'heute' : ansicht;
+  // 318: Kapsel hinter dem aktiven Reiter gleitet; ohne aktiven Reiter (z. B. Import) blendet sie an der letzten Stelle aus
+  const tabIndex = TABS.findIndex(([k]) => k === aktiverTab);
+  if (tabIndex >= 0) kapselI.current = tabIndex;
   return html`<div>
     <style>${`.screen{padding-bottom:calc(${unten + 24}px + env(safe-area-inset-bottom,0px))}`}</style>
     <div class="seite-haupt" ref=${hauptRef}><${Fehlergrenze} key=${ansicht}>${seiteFuer(ansicht)}<//></div>
@@ -1772,7 +1840,7 @@ function App() {
         fortschritt=${leiste ? () => training.karten.filter((k) => k.key).map((k) => { const s = k.gruppen.flatMap((g) => g.saetze); return [s.filter((x) => x.erledigt).length, s.length]; }).filter(([, n]) => n) : null}
         zusatz=${leiste ? () => { const s = alleSaetze(training); return html`<span class="pdock-zeitchip">${training.bearbeiten ? '✎' : `⏱ ${uhr((Date.now() - training.start) / 1000)}`}</span><span>${`${s.filter((x) => x.erledigt).length}/${s.length} Sätze`}</span>`; } : null}/>` : null}
     </div></div>` : null}
-    <div class="tabs"><nav>${TABS.map(([k, t]) => html`<button key=${k} aria-current=${aktiverTab === k ? 'page' : 'false'} onPointerDown=${(e) => { if (e.button > 0) return; vibriere(15); tabGedrueckt.current = Date.now(); verdecktGehen(k); }} onClick=${() => { if (Date.now() - tabGedrueckt.current > 600) verdecktGehen(k); }}>
+    <div class="tabs"><nav><span class=${`tab-kapsel ${tabIndex < 0 ? 'aus' : ''}`} style=${{ '--tab-i': kapselI.current }} aria-hidden="true"><i></i><span>${'\u00a0'}</span></span>${TABS.map(([k, t]) => html`<button key=${k} aria-current=${aktiverTab === k ? 'page' : 'false'} onPointerDown=${(e) => { if (e.button > 0) return; vibriere(15); tabGedrueckt.current = Date.now(); verdecktGehen(k); }} onClick=${() => { if (Date.now() - tabGedrueckt.current > 600) verdecktGehen(k); }}>
       ${I[`tab${k[0].toUpperCase()}${k.slice(1)}`] ?? I[k]}<span>${t}</span>${k === 'heute' && leiste ? html`<i class="lauf"></i>` : null}${k === 'feed' && aktiveFreunde.length && !(anfragen || coachOffen || neuReakt.length) ? html`<i class="aktiv-punkt" aria-label="Freunde trainieren gerade"></i>` : null}${k === 'feed' && (anfragen || coachOffen || neuReakt.length) ? html`<i class="anfrage-punkt">${anfragen + coachOffen + neuReakt.length > 9 ? '9+' : anfragen + coachOffen + neuReakt.length}</i>` : null}</button>`)}</nav></div>
     ${lichter ? html`<div class=${`lichter ${lichter.gold ? 'gold' : ''}`} role="status"><div><div class="lampen"><i></i><i></i><i></i></div><b>${lichter.titel}</b><span>${lichter.text}</span></div>
       ${lichter.gold ? html`<div class="blitz" aria-hidden="true"></div><div class="strahlen" aria-hidden="true"></div>
@@ -1796,7 +1864,7 @@ function App() {
     ${glossar ? html`<${GlossarSheet} zu=${() => setGlossar(false)}/>` : null}
     ${feedback ? html`<${FeedbackSheet} art=${feedback.art} betrifft=${feedback.betrifft ?? null} name=${feedback.name ?? null} vorText=${feedback.text ?? ''} zu=${() => setFeedback(null)}
       senden=${(f) => konto.feedbackSenden(supabase(), f)}/>` : null}
-    ${neueVersion ? html`<${NeueVersion}/>` : null}
+    ${neueVersion && !training ? html`<${NeueVersion}/>` : null}
     ${einf ? html`<${Einfuehrung} fertig=${() => setEinf(false)} zuProgrammen=${aktiverBlock ? null : () => gehe('programme')}/>` : null}
   </div>`;
 }
