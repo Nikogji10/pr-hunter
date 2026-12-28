@@ -352,6 +352,7 @@ export function Einstellungen({ einst, setEinst, zurueck, konto: k, sync, offen,
           <button class="btn btn-soft btn-sm" style="flex:1" onClick=${exportieren}>Export als CSV</button></div>
         <span class="muted" style="font-size:12.5px">Zweimal täglich sichert ein GitHub-Job alle Tabellen als CSV in ein privates Repository.</span>
         ${speicherInfo ? html`<${SpeicherZeile} info=${speicherInfo} sprache=${einst.sprache}/>` : null}
+        ${speicherInfo?.diagnose?.length ? html`<${DiagnoseZeile} info=${speicherInfo} sprache=${einst.sprache}/>` : null}
       </section>
       <section class="card pad stack">
         <button class="btn btn-soft btn-block" onClick=${raus}>Abmelden</button>
@@ -394,6 +395,27 @@ function SpeicherZeile({ info, sprache }) {
       : deEn('Ob der Speicher geschützt ist, verrät dieser Browser nicht.', 'This browser doesn’t say whether storage is protected.')}
       ${v ? html`<br/>${deEn(`Zuletzt leer am ${wann} – Daten neu vom Server geholt.`, `Last found empty on ${wann} – data fetched from the server again.`)}` : null}</span>
   </div>`;
+}
+
+/** 327: Hänger-Erkennung (js/waechter.js) – was die App auf diesem Gerät bemerkt hat; zum Kopieren für die Fehlersuche. */
+function diagnoseText(e) {
+  const wo = e.training ? deEn(' · im Training', ' · during a workout') : '';
+  if (e.art === 'ende') return deEn('App endete unerwartet (hing oder wurde beendet)', 'App ended unexpectedly (froze or was closed)') + wo;
+  if (e.art === 'bild') return deEn(`Bild eingefroren, App lief weiter${e.dauer != null ? ` (${e.dauer} s)` : ''}`, `Screen froze while the app kept running${e.dauer != null ? ` (${e.dauer} s)` : ''}`) + wo;
+  if (e.art === 'stockt') return deEn(`App stockte ${e.dauer} s`, `App stalled for ${e.dauer} s`) + wo;
+  if (e.art === 'lang') return deEn(`Lange Rechenpause ${fmt(e.dauer / 1000, 1)} s`, `Long task ${fmt(e.dauer / 1000, 1)} s`) + wo;
+  return deEn(`Fehler: ${e.text}`, `Error: ${e.text}`) + wo;
+}
+function DiagnoseZeile({ info, sprache }) {
+  const [liste, setListe] = useState(info.diagnose), [kopiert, setKopiert] = useState(false);
+  if (!liste.length) return null;
+  const wann = (iso) => new Date(iso).toLocaleString(sprache === 'en' ? 'en-GB' : 'de-DE', { dateStyle: 'short', timeStyle: 'medium' });
+  return html`<details class="diagnose">
+    <summary>${deEn(`Hänger-Protokoll · ${liste.length} ${liste.length === 1 ? 'Eintrag' : 'Einträge'}`, `Freeze log · ${liste.length} ${liste.length === 1 ? 'entry' : 'entries'}`)}</summary>
+    <ul>${[...liste].sort((x, y) => (y.um ?? y.zeit).localeCompare(x.um ?? x.zeit)).slice(0, 10).map((e) => html`<li key=${e.zeit}><span class="muted tab-num">${wann(e.um ?? e.zeit)}</span> ${diagnoseText(e)}</li>`)}</ul>
+    <div class="row"><button class="btn btn-soft btn-sm" onClick=${async () => setKopiert(await kopiere(JSON.stringify(liste, null, 1)))}>${kopiert ? deEn('Kopiert', 'Copied') : deEn('Kopieren', 'Copy')}</button>
+      <button class="btn btn-soft btn-sm" onClick=${() => { info.diagnoseLeeren(); setListe([]); }}>${deEn('Leeren', 'Clear')}</button></div>
+  </details>`;
 }
 
 /** 211: Kalender-Abo – geheimer Link (Update 30 + Edge Function „kalender“), aktualisiert sich im Kalender von selbst. */

@@ -205,7 +205,9 @@ export async function abgleichen(supabase, speicher) {
   const neuIds = new Set(neu.map((w) => w.id));
   for (const w of lokal) if (!neuIds.has(w.id)) await speicher.entferne(w.id);
   const geholtIds = new Set(geholt.map((w) => w.id));
-  for (const w of neu) if (geholtIds.has(w.id) && !w.offen) await speicher.schreibe(w);
+  const schreiben = neu.filter((w) => geholtIds.has(w.id) && !w.offen);
+  if (speicher.schreibeAlle) await speicher.schreibeAlle(schreiben);      // 327: eine Transaktion statt einer je Training
+  else for (const w of schreiben) await speicher.schreibe(w);
   const stand = letzterStand(neu);
   if (stand) await speicher.setzeMeta('serverStand', stand);
   return { hoch, runter: geholt.length, fehler };

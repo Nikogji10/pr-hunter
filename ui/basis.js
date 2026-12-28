@@ -293,6 +293,21 @@ export function useTakt(aktiv, ms = 250) {
   const [, setN] = useState(0);
   useEffect(() => { if (!aktiv) return; const id = setInterval(() => setN((n) => n + 1), ms); return () => clearInterval(id); }, [aktiv, ms]);
 }
+/** 327: neu zeichnen genau dann, wenn die angezeigte Sekunde wechselt (bezug: ein Zeitpunkt auf einer Sekundengrenze, z. B. das
+ *  Pausenende) – statt 4× pro Sekunde. Der Kopf im Training (Glas, Leuchten) wird so nur noch einmal pro Sekunde neu gemalt;
+ *  die Balken gleiten dazwischen per CSS (transition 1 s, läuft ohne Hauptthread). */
+export function useSekundenTakt(bezug) {
+  const [, setN] = useState(0);
+  useEffect(() => {
+    let id = null;
+    const weiter = () => {
+      const bis = (((bezug - Date.now()) % 1000) + 1000) % 1000;
+      id = setTimeout(() => { setN((n) => n + 1); weiter(); }, bis + 15);
+    };
+    weiter();
+    return () => clearTimeout(id);
+  }, [bezug]);
+}
 
 const svg = (pfad) => html`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${pfad}</svg>`;
 /** Zeichen eines Werkzeugs (Rechner/Timer) für Seitenmenü und Rechner-Auswahl. */
@@ -356,7 +371,7 @@ function pauseGesamtText(timer) {
 /** Pausen-Timer: rechnet mit der Endzeit (stimmt auch nach gesperrtem Bildschirm), Ton und Vibration am Ende. */
 /** Kopf im Training, laufende Pause: Countdown statt Trainingszeit (die steht klein daneben). */
 export function KopfZeit({ timer, start }) {
-  useTakt(true, 250);
+  useSekundenTakt(timer.ende);
   const rest = (timer.ende - Date.now()) / 1000;
   // Pause vorbei: „Los!“ leuchtet grün, daneben wie lange schon drüber
   return html`<div class=${`kopf-zeit ${rest > 0 ? '' : 'los'}`} style=${`--pausenfarbe:${pausenFarbe(rest)}`}><span class="kopf-punkt" aria-hidden="true"></span>
@@ -365,7 +380,7 @@ export function KopfZeit({ timer, start }) {
 }
 /** Kopf im Training, laufende Pause: nächster Satz, −30/+30 und dünner grüner Balken – ersetzt die rote Timer-Leiste. */
 export function KopfPause({ timer, setTimer }) {
-  useTakt(true, 250);
+  useSekundenTakt(timer.ende);
   const rest = (timer.ende - Date.now()) / 1000, anteil = pauseAnteil(timer);
   useEffect(() => { if (rest <= 0 && !timer.fertig) { piep(); setTimer({ ...timer, fertig: true }); } }, [rest <= 0]);
   return html`<div class=${`kopf-pause ${rest <= 0 ? 'over' : ''}`} style=${`--pausenfarbe:${pausenFarbe(rest)}`} role="timer" aria-live="off">
@@ -407,7 +422,7 @@ function PausenDock({ timer, setTimer, oeffnen, zusatz, fortschritt = null }) {
 }
 
 export function PausenTimer({ timer, setTimer, kopf = false, oeffnen = null, zusatz = null, fortschritt = null }) {   // zusatz(): zweite Zeile (laufendes Training)
-  useTakt(true, 250);
+  useSekundenTakt(timer.ende);
   const rest = (timer.ende - Date.now()) / 1000;
   useEffect(() => { if (rest <= 0 && !timer.fertig) { piep(); setTimer({ ...timer, fertig: true }); } }, [rest <= 0]);
   const C = 2 * Math.PI * 16, anteil = pauseAnteil(timer);

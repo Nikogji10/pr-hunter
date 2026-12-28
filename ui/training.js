@@ -1,7 +1,7 @@
 // PR Hunter · Training (läuft im Hintergrund weiter), Satz-Sheets, Übung tauschen.
 // Oben stehen immer Trainingszeit und Pause bis zum nächsten Satz.
 import { html, useState, useRef, fmt, mmss, uhr, LIFT, liftVon, nameVon, pauseVon, stangeVon, incVon, uebung, koerperUebung, rollenText, rpeText,
-  I, Sheet, Scheiben, Hantel, useTakt, PausenTimer, KopfZeit, KopfPause, gw, gwE, einheit, inKg, inAnzeige, anpassung, stangeKg, scheibenKg, satzExtras, formel, tonnage as tonnageText } from './basis.js';
+  I, Sheet, Scheiben, Hantel, useTakt, useSekundenTakt, PausenTimer, KopfZeit, KopfPause, gw, gwE, einheit, inKg, inAnzeige, anpassung, stangeKg, scheibenKg, satzExtras, formel, tonnage as tonnageText } from './basis.js';
 import { UebungsBild, useEffect, leseZahl, deEn, datumKurz, bilderVon, zeigeBild, sprache, langhantel, mitZusatzLast, kgSicht, koerperVon, useKgModus, KgModusSchalter } from './basis.js';
 import { technikVon } from '../js/technik.js';
 import { NOTIZ_CHIPS, chipsAus, mitChips } from '../js/notizchips.js';
@@ -161,7 +161,7 @@ function setzeUebung(karte, key, koerperKg) {
 
 // Trainingszeit im Kopf: tickt als eigener Baustein jede Sekunde – früher zeichnete dafür das ganze Training jede Sekunde neu
 function TrainingsUhr({ start }) {
-  useTakt(true, 1000);
+  useSekundenTakt(start);
   return html`<div class="row" style="gap:8px;align-items:baseline"><span class="clock">${uhr((Date.now() - start) / 1000)}</span><span class="muted" style="font-size:12px">Trainingszeit</span></div>`;
 }
 

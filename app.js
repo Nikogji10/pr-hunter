@@ -3,7 +3,7 @@
 // ui/beispiel.js steckt nicht im veröffentlichten Build (tools/app_bereitstellen.py, nur mit --test).
 // Ein laufendes Training liegt sofort im Speicher des Handys und übersteht Neuladen und App-Wechsel.
 import { html, render, useState, useEffect, useRef, useMemo, Component } from './vendor/htm-preact.js';
-import { setzeKatalog, setzeAnzeige, katalogListe, deEn, fmt, gw, einheit, tonnage, mmss, uhr, I, LIFT, liftVon, nameVon, pauseVon, datumLang, datumKurz, wtKurz, speicher, tonFreigeben, useTakt, Avatar,
+import { setzeKatalog, setzeAnzeige, katalogListe, deEn, fmt, gw, einheit, tonnage, mmss, uhr, I, LIFT, liftVon, nameVon, pauseVon, datumLang, datumKurz, wtKurz, speicher, tonFreigeben, useTakt, useSekundenTakt, Avatar,
   PausenTimer, Sheet, incStandard, useZiehen, pausenFarbe, uebung, UebungsBild, koerperUebung, vibriere, BildLupe, FensterHost, UNTERREITER, UNTER_VORSCHAU, zurueckAbbrechen, ansichtEintragen, setzeAnsichtJetzt } from './ui/basis.js';
 import { setzeStand, setzeDienste, heuteLokal, HEUTE, trainingsTage, e1rmWoche, KOERPERGEWICHT, E1RM_AKTUELL, E1RM_QUELLE } from './ui/stand.js';
 import { Gruss } from './ui/gruss.js';
@@ -36,6 +36,7 @@ import { sollIst, neueMaxe, tageMitOptionen } from './js/block.js';
 import { projiziere, tmFaktoren, trainingsmaxe } from './js/programm.js';
 import { ausTraining, zuTraining, abgleichen, neueId, setzeUmbenannt } from './js/sync.js';
 import { speicherFuer, dauerhaft } from './js/lokal.js';
+import { starteWaechter, diagnose, diagnoseLeeren } from './js/waechter.js';
 import { supabase, codeSenden, codePruefen, sitzung, abmelden, emailAendern } from './js/supabase.js';
 import * as konto from './js/konto.js';
 import { normiere, wochenSerie } from './js/insights.js';
@@ -454,7 +455,7 @@ function Heute({ ausdauer = [], ausdauerPlan = null, ausdauerSpeichern = null, a
 
 /** Leiste ohne laufende Pause (ersetzt „Training läuft“): Trainingszeit groß, nächster Satz, Fortschritt je Übung. */
 function TrainingDock({ training, oeffnen }) {
-  useTakt(true, 1000);
+  useSekundenTakt(training.start);
   const s = alleSaetze(training), fertig = s.filter((x) => x.erledigt).length;
   const k = training.karten.find((kk) => kk.key && kk.gruppen.some((g) => g.saetze.some((x) => !x.erledigt)));
   const satz = k?.gruppen.flatMap((g) => g.saetze).find((x) => !x.erledigt);
@@ -473,7 +474,7 @@ function TrainingDock({ training, oeffnen }) {
 
 /** Nach dem Wegwischen der Leiste: kleiner Knopf unten rechts (gleiches Glas), führt zurück ins Training. */
 function MiniDock({ training, timer, oeffnen, ziehen, pos = null }) {
-  useTakt(true, 500);
+  useSekundenTakt(timer ? timer.ende : training.start);
   const pause = timer && timer.ende > Date.now(), los = timer && !pause, farbe = pause ? pausenFarbe((timer.ende - Date.now()) / 1000) : '#5BD68F';
   return html`<button class=${`dock-mini kein-wisch ziehbar ${pause ? 'pause' : ''} ${los ? 'los' : ''}`} ...${ziehen.props} onClick=${() => { if (ziehen.geklickt()) oeffnen(); }}
     style=${`--pausenfarbe:${farbe};${pos ? `left:${pos.x}px;top:${pos.y}px;right:auto;bottom:auto` : ''}`} aria-label="Zurück zum Training (gedrückt halten: groß)">
@@ -522,6 +523,8 @@ function App() {
   const [glossar, setGlossar] = useState(false);                // 163: Begriffe erklärt
   const [feedback, setFeedback] = useState(null);              // 126: { art, betrifft, name }
   const [speicherDauerhaft, setSpeicherDauerhaft] = useState(null); // 322 d: Ergebnis von navigator.storage.persist()
+  const [verlaufLaedt, setVerlaufLaedt] = useState(false);      // 327: leerer Speicher – Trainings kommen noch vom Server
+  const basisDa = useRef(null);                                  // 327: meldet aus dem Abgleich, dass Einstellungen, Programme und Block da sind
   const [neueVersion, setNeueVersion] = useState(false);        // 126 g                     // 172: Seitenmenü mit Werkzeugen
   const [rechnerArt, setRechnerArt] = useState(() => { const a = ausAdresse(); return a.ansicht === 'rechner' ? a.key : null; });
   const wischRef = useRef({});
@@ -623,6 +626,7 @@ function App() {
   // Start: Katalog, dann Demo oder Anmeldung + lokale Daten
   // #################################################################
   useEffect(() => {
+    if (!DEMO) starteWaechter(() => ({ ansicht: jetzt.current.ansicht, training: !!trainingRef.current }));   // 327: Hänger-Erkennung
     thema(speicher.lies('prh-thema'));                     // sofort, bevor das Profil geladen ist
     stilSetzen(speicher.lies('prh-stil')); schriftSetzen(speicher.lies('prh-schrift'));
     schrift(Number(speicher.lies('prh-zoom')) || 1);
@@ -679,7 +683,9 @@ function App() {
     setMesswerte(me ?? []);
     setAusdauer((await s.meta('ausdauer')) ?? []);
     setBlock(bl?.ende ? null : bl);
-    setEinstRoh({ ...STANDARD_EINSTELLUNGEN, ...(ei ?? {}) });
+    // 327: ohne Einstellungen auf dem Gerät der Standard selbst (gilt als „nicht geladen“) – sonst stellten Sprache, Thema,
+    // Schrift usw. bis zum Abgleich auf Standard um und überschrieben die Merker im localStorage
+    setEinstRoh(ei ? { ...STANDARD_EINSTELLUNGEN, ...ei } : STANDARD_EINSTELLUNGEN);
     katalogMischen(ue ?? []);
     setAnpassungen(an ?? {});
     setTraining(lauf);
@@ -687,10 +693,22 @@ function App() {
     setInfo(inf && Object.keys(inf).length ? inf : await vorlagenAusDateien());
     dauerhaft().then((d) => setSpeicherDauerhaft(d));
     // 322 a: nichts auf dem Gerät (neues Gerät oder vom Browser geräumt) – nicht wie ein neues Konto mit Vorname-Abfrage
-    // und leeren Seiten starten, sondern warten, bis der erste Abgleich die Daten geholt hat (höchstens 15 s)
-    if (!ei && !inf && !tr.length && navigator.onLine) {
+    // und leeren Seiten starten, sondern warten, bis der erste Abgleich die Daten geholt hat.
+    // 327: nur bis Einstellungen, Programme und Block da sind (höchstens 10 s) – die Trainings laden dahinter weiter
+    // (Hinweis auf den Import bleibt solange weg). Läuft ein Training, gibt es gar keinen Ladebildschirm: sofort weiter.
+    const leer = !ei && !inf && !tr.length;
+    if (leer) setVerlaufLaedt(true);
+    if (leer && lauf) {
+      setPhase('bereit');
+      abgleich();
+      if (verloren) setToast({ titel: deEn('Speicher war leer', 'Storage was empty'), text: deEn('Der Browser hatte die Daten auf dem Handy geräumt. Das laufende Training war extra gesichert, der Rest kommt gerade vom Server.',
+        'The browser had cleared the data on this phone. The running workout was backed up separately; the rest is being fetched from the server.') });
+      return;
+    }
+    if (leer && navigator.onLine) {
       setPhase('holen');
-      await Promise.race([abgleich(), new Promise((ok) => setTimeout(ok, 15_000))]);
+      await Promise.race([new Promise((ok) => { basisDa.current = ok; abgleich().finally(ok); }), new Promise((ok) => setTimeout(ok, 10_000))]);
+      basisDa.current = null;
       setPhase('bereit');
       if (verloren) setToast({ titel: deEn('Speicher war leer', 'Storage was empty'), text: kopie?.w
         ? deEn('Der Browser hatte die Daten auf dem Handy geräumt. Alles ist neu vom Server geholt, das laufende Training war extra gesichert.', 'The browser had cleared the data on this phone. Everything was fetched from the server again; the running workout was backed up separately.')
@@ -793,6 +811,7 @@ function App() {
       if (bl?.offen) { await konto.blockHochladen(sb, bl); bl = bl.ende ? null : { ...bl, offen: false }; }
       else bl = await konto.ladeBlock(sb, inf);
       await s.setzeMeta('block', bl); setBlock(bl);
+      basisDa.current?.();                                       // 327: Ladebildschirm darf weg, Trainings kommen dahinter
       // Geplante Tage für Feed-Kalender und Kalender-Abo: erst jetzt, mit dem eben geladenen Block, und gegen den Serverstand
       // verglichen. Vorher ging auf einem frisch angemeldeten Gerät ein leerer Plan hoch, und das andere merkte es nicht (316)
       const planFehler = [];
@@ -807,6 +826,7 @@ function App() {
       const erg = await abgleichen(sb, s);
       erg.fehler.push(...planFehler);
       setTrainings(await s.alle());
+      setVerlaufLaedt(false);
       setSync({ laeuft: false, zuletzt: new Date().toISOString(), fehler: erg.fehler.length ? erg.fehler : null });
     } catch (e) {
       setSync((alt) => ({ ...alt, laeuft: false, fehler: [{ meldung: navigator.onLine ? e.message : 'Kein Netz – wird später nachgeholt.' }] }));
@@ -1447,6 +1467,12 @@ function App() {
         setMesswerte(me); sp.current.setzeMeta('messwerte', me).then(abgleich);
       }
     }
+    // 327: Speicher war leer und das Profil ist noch nicht vom Server da – nichts speichern, sonst gingen die Standardwerte
+    // als „geändert“ hoch und überschrieben das Profil (Körpergewicht oben ist eigener Messwert und bleibt)
+    if (!DEMO && einst === STANDARD_EINSTELLUNGEN) {
+      setToast({ titel: deEn('Einen Moment', 'One moment'), text: deEn('Deine Einstellungen werden noch vom Server geladen.', 'Your settings are still loading from the server.') });
+      return;
+    }
     const { koerpergewicht, offen: _o, ...rest } = neu;
     const { offen: _p, ...alt } = einst;
     const e = { ...alt, ...rest, vergleichGeaendert: alt.vergleichGeaendert || rest.vergleich !== alt.vergleich };
@@ -1810,7 +1836,7 @@ function App() {
       : ansicht === 'einstellungen' ? html`<${Einstellungen} einst=${einstUi} setEinst=${setEinst} SyncPunkt=${SyncPunkt} zurueck=${() => gehe('heute')}
           konto=${nutzer} sync=${sync} offen=${offen} abgleich=${abgleich} abmelden=${raus} exportieren=${exportieren}
           neuAnmelden=${() => setPhase('anmelden')} kontoLoeschen=${DEMO ? null : kontoLoeschen} anleitung=${() => setEinf(true)} emailAendern=${DEMO ? null : emailAendern}
-          speicherInfo=${DEMO ? null : { dauerhaft: speicherDauerhaft, verloren: (() => { try { return JSON.parse(speicher.lies('prh-speicher-verloren') ?? 'null'); } catch { return null; } })() }}
+          speicherInfo=${DEMO ? null : { dauerhaft: speicherDauerhaft, verloren: (() => { try { return JSON.parse(speicher.lies('prh-speicher-verloren') ?? 'null'); } catch { return null; } })(), diagnose: diagnose(), diagnoseLeeren }}
           zuImport=${DEMO ? null : () => gehe('import')} zuGewichtImport=${DEMO ? null : () => gehe('gewicht')} hilfe=${{ sichern, einspielen, kalender: tage.length ? kalender : null, datenschutz: () => gehe('datenschutz'), feedback: DEMO ? null : () => setFeedback({ art: 'feedback' }) }}
           loeschungAbbrechen=${DEMO ? null : async () => { await konto.kontoLoeschenAbbrechen(supabase()); setEinst({ ...einst, loeschenAb: null, vergleich: true, feedTeilen: true }); setToast({ titel: 'Löschung abgebrochen', text: 'Dein Konto bleibt.' }); }}/>`
       : html`<${Heute} ausdauer=${ausdauer} ausdauerPlan=${auPlan} ausdauerSpeichern=${ausdauerSpeichern} ausdauerLoeschen=${ausdauerLoeschen} geplantEintragen=${geplantEintragen} beschwerdeMelden=${DEMO ? null : () => setBeschwerdeOffen(true)}
@@ -1818,7 +1844,7 @@ function App() {
           starten=${starten} freiStarten=${freiStarten} fortsetzen=${() => gehe('training')} einst=${einstUi} setEinst=${setEinst} sync=${sync} offen=${offen}
           zuEinstellungen=${() => gehe('einstellungen')} zuProgrammen=${() => gehe('programme')} tagOption=${aktiverBlock && !training ? tagOption : null}
           startenAm=${startenAm} bearbeiten=${DEMO ? null : bearbeiten} loeschen=${DEMO ? null : loeschen} wiederholen=${DEMO ? null : wiederholen} zuUebung=${(key) => zuUebung(key, 'heute')} menueAuf=${() => setMenue(true)}
-          zuImport=${DEMO ? null : () => gehe('import')}/>`;
+          zuImport=${DEMO || verlaufLaedt ? null : () => gehe('import')}/>`;
   };
   seiteRef.current = seiteFuer;
   const leiste = training && ansicht !== 'training';

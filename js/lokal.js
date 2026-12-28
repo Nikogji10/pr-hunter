@@ -24,6 +24,13 @@ export async function speicherFuer(nutzerId) {
     neu: merke.neu,
     alle: () => anfrage(store('trainings').getAll()),
     schreibe: (w) => anfrage(store('trainings', 'readwrite').put(w)),
+    // 327: viele Trainings in EINER Transaktion (Abgleich nach leerem Speicher: ~700 einzeln dauerten auf dem Handy Sekunden)
+    schreibeAlle: (liste) => new Promise((ok, fehler) => {
+      if (!liste.length) { ok(); return; }
+      const t = db.transaction('trainings', 'readwrite'), st = t.objectStore('trainings');
+      for (const w of liste) st.put(w);
+      t.oncomplete = () => ok(); t.onerror = () => fehler(t.error); t.onabort = () => fehler(t.error);
+    }),
     entferne: (id) => anfrage(store('trainings', 'readwrite').delete(id)),
     meta: async (k) => (await anfrage(store('meta').get(k))) ?? null,
     setzeMeta: (k, v) => anfrage(v == null ? store('meta', 'readwrite').delete(k) : store('meta', 'readwrite').put(v, k)),

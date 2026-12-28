@@ -4,7 +4,7 @@
 // einem eigenen Cache, der Versionswechsel überdauert.
 // 04.11.: Bilder per CORS holen. Vorher kamen sie als „opaque“ (img ohne crossorigin) – Chrome rechnet jede solche Antwort
 // mit ~7 MB an, ein paar hundert Bilder ergaben 3,9 GB „gespeicherte Daten“. bilder-v1 wird deshalb gelöscht.
-const VERSION = '0f55edeb240f';
+const VERSION = 'ff7d2f4d35e5';
 const DATEIEN = [
   "./",
   "app.js",
@@ -69,6 +69,7 @@ const DATEIEN = [
   "js/technik.js",
   "js/tempo.js",
   "js/verweise.js",
+  "js/waechter.js",
   "js/zyklus.js",
   "manifest.webmanifest",
   "programme/candito_6_week.json",

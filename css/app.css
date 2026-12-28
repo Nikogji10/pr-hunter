@@ -937,9 +937,10 @@ html.durchsichtig .live { background: color-mix(in srgb, var(--acc) 30%, var(--f
 /* Rekord (Runde 6): Blitz, drehende Goldstrahlen, Titel schlägt ein, mehr Konfetti */
 .lichter.gold { background: radial-gradient(circle at 50% 42%, rgba(60, 40, 0, .55), rgba(0, 0, 0, .55) 65%); }
 .lichter .blitz { position: fixed; inset: 0; background: radial-gradient(circle at 50% 42%, #fff8d8, rgba(255, 210, 90, .6) 30%, transparent 70%); animation: blitz .7s ease-out forwards; }
-.lichter .strahlen { position: fixed; left: 50%; top: 42%; width: 160vmax; height: 160vmax; margin: -80vmax 0 0 -80vmax; opacity: 0;
+.lichter .strahlen { position: fixed; left: 50%; top: 42%; width: 84vmax; height: 84vmax; margin: -42vmax 0 0 -42vmax; opacity: 0; border-radius: 50%;
   background: repeating-conic-gradient(rgba(255, 205, 80, .22) 0 8deg, transparent 8deg 22deg); animation: strahlen 3.6s linear forwards;
-  -webkit-mask: radial-gradient(circle, #000 0, #000 18%, transparent 55%); mask: radial-gradient(circle, #000 0, #000 18%, transparent 55%); }
+  -webkit-mask: radial-gradient(closest-side, #000 0, #000 46%, transparent 100%); mask: radial-gradient(closest-side, #000 0, #000 46%, transparent 100%); }
+/* 327: Strahlen-Fläche 84 statt 160 vmax (gleich sichtbarer Kreis) – die drehende Ebene war auf dem Handy über 100 MB groß */
 .lichter.gold > div:first-child { position: relative; z-index: 1; }
 .lichter.gold b { font-size: 40px; background: linear-gradient(180deg, #FFF6C9, #FFD45C 45%, #C98A00); -webkit-background-clip: text; background-clip: text; color: transparent;
   text-shadow: none; filter: drop-shadow(0 0 18px rgba(255, 196, 64, .8)); animation: einschlag .55s cubic-bezier(.2, 1.6, .4, 1) .35s both; }
@@ -3243,8 +3244,19 @@ html.stapel-an :is(.dock, .dock-mini, .sp-bubble, .sp-karte) { z-index: 39; }   
 @keyframes welle { 0% { --welle-r: 0px; opacity: 1; } 60% { opacity: 1; } 100% { --welle-r: var(--wd, 300px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .welle-an::after { content: none; } }
 
-/* 326 Lichtkante: feine helle Kante oben links an jeder Karte (Licht von oben), innen am Rand, nur über eine Maske */
+/* 326 Lichtkante: feine helle Kante oben links an jeder Karte (Licht von oben), innen am Rand.
+   327: ohne Maske – innere Schatten statt maskiertem Verlauf. Jede Maske war eine eigene Grafik-Ebene je Karte (auf dem
+   Handy mit Glas-Unschärfe teuer; Verdacht beim Hänger im Training 28.12.) */
 .card { position: relative; }
-.card::before { content: ""; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none;
-  background: linear-gradient(165deg, rgba(255, 255, 255, .2), rgba(255, 255, 255, .05) 28%, transparent 55%, transparent 82%, rgba(255, 255, 255, .04));
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; }
+.card::before { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .15), inset 1px 0 0 rgba(255, 255, 255, .05); }
+
+/* 327: Pausenuhr im Kopf, Leiste und Mini-Knopf zeichnet nur noch beim Sekundenwechsel neu (useSekundenTakt) – die Balken
+   gleiten dazwischen gleichmäßig weiter (transform, läuft ohne Hauptthread) */
+.pdock-balken, .kopf-balken { transition: transform 1s linear, background .4s ease; }
+@media (prefers-reduced-motion: reduce) { .pdock-balken, .kopf-balken { transition: none; } }
+/* 327: Hänger-Protokoll unter der Speicher-Zeile */
+.diagnose { font-size: 12.5px; line-height: 1.45; margin-top: 8px; }
+.diagnose summary { cursor: pointer; color: var(--muted); }
+.diagnose ul { margin: 8px 0; padding-left: 16px; display: grid; gap: 4px; }
+.diagnose .row { gap: 8px; }
